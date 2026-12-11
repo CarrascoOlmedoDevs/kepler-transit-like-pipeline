@@ -1,4 +1,4 @@
-"""Reanaliza una estrella con el pipeline actual (filtros v2.2, RF y CNN) y resume el veredicto.
+"""Reanaliza una estrella con el pipeline actual (filtros v2.3, RF y CNN) y resume el veredicto.
 Uso: python reanalizar_estrella.py <KIC>"""
 import sys
 from pathlib import Path
@@ -29,6 +29,8 @@ def main():
     for _, row in result.head(5).iterrows():
         verdict = assess_candidate(row.to_dict())
         print(f"\n#{int(row['rank'])}  P={fmt(row['period_days'], 6)} d  prof={fmt(row['depth_ppm'])} ppm  SNR={fmt(row['depth_snr'])}  tránsitos={int(row['number_of_transits'])}")
+        print(f"    protegida del detrending: prof={fmt(row.get('protected_depth_ppm'))} ppm  "
+              f"SNR={fmt(row.get('protected_depth_snr'))}  (x{fmt(row.get('depth_recovery_ratio'))})")
         print(f"    RF={fmt(row['rf_probability'])}  CNN={fmt(row['cnn_probability'])}  "
               f"prioridad={fmt(row['priority_score'])}  suelo de ruido={fmt(row.get('noise_floor_snr'))}")
         print(f"    alertas: {row['vetting_flags'] or 'ninguna'}")

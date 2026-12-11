@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="es" data-tema="oscuro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Umbra · tu panel</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <script src="sky.js" defer></script>
+  <script src="ui.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <span class="brand"><svg viewBox="0 0 34 22" aria-hidden="true"><path d="M1 7h11c2 0 2.5 9 5 9s3-9 5-9h11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="16" r="2.4" fill="#ffc86b"/></svg>UMBRA <small data-i18n="subtitle">tu panel</small></span>
+  <span class="pill" id="status">…</span>
+  <button type="button" id="pause" class="ghost" data-i18n="pause">Pausar</button>
+  <button type="button" class="lang" id="lang">EN</button>
+</header>
+
+<main>
+  <p class="notice" id="notice" role="status" hidden></p>
+
+  <section class="setup" id="setup" hidden>
+    <h1 data-i18n="setup_title">Bienvenido a Umbra</h1>
+    <p class="lede" data-i18n="setup_lede">Tu ordenador va a ayudar a buscar planetas en los datos de los telescopios Kepler y TESS de la NASA. Para empezar, pega el token personal que recibiste al darte de alta en codevs.live/umbra.</p>
+    <form id="setup-form" class="setup-form">
+      <label><span data-i18n="setup_token">Tu token personal</span>
+        <input id="setup-token" autocomplete="off" spellcheck="false" placeholder="v-…" required></label>
+      <label><span data-i18n="set_workers">Estrellas a la vez</span> <b id="setup-workers-value"></b>
+        <input type="range" id="setup-workers" min="1" max="8" step="1">
+        <small data-i18n="set_workers_hint">Cada estrella ocupa un núcleo del procesador.</small></label>
+      <label class="check"><input type="checkbox" id="setup-autostart" checked> <span data-i18n="set_autostart">Arrancar Umbra al iniciar sesión en Windows</span></label>
+      <details><summary data-i18n="setup_advanced">Opciones avanzadas</summary>
+        <label><span data-i18n="setup_server">Dirección del coordinador</span><input id="setup-server" spellcheck="false"></label></details>
+      <p class="error" id="setup-error" role="alert" hidden></p>
+      <div class="actions"><button type="submit" id="setup-go" data-i18n="setup_go">Empezar</button>
+        <button type="button" class="ghost" id="setup-cancel" hidden data-i18n="cancel">Cancelar</button>
+        <a href="https://codevs.live/umbra/#unete" target="_blank" rel="noopener" data-i18n="setup_signup">¿No tienes token? Date de alta</a></div>
+    </form>
+  </section>
+
+  <div id="dashboard">
+
+  <section class="cards" aria-label="Resumen">
+    <article class="card">
+      <h2 data-i18n="pc_title">Este PC</h2>
+      <p class="big" id="pc-stars">—</p><p class="label" data-i18n="pc_stars">estrellas analizadas</p>
+      <dl>
+        <div><dt data-i18n="pc_hours">horas de cálculo</dt><dd id="pc-hours">—</dd></div>
+        <div><dt data-i18n="pc_signals">señales encontradas</dt><dd id="pc-signals">—</dd></div>
+      </dl>
+    </article>
+    <article class="card">
+      <h2><span data-i18n="account_title">Tu cuenta</span> <span class="alias" id="alias"></span></h2>
+      <p class="big" id="acc-stars">—</p><p class="label" data-i18n="acc_stars">estrellas con todos tus equipos</p>
+      <dl>
+        <div><dt data-i18n="acc_validated">validadas por otro equipo</dt><dd id="acc-validated">—</dd></div>
+        <div><dt data-i18n="acc_rank">puesto en la clasificación</dt><dd id="acc-rank">—</dd></div>
+      </dl>
+    </article>
+    <article class="card">
+      <h2 data-i18n="net_title">La red Umbra</h2>
+      <p class="big" id="net-stars">—</p><p class="label" data-i18n="net_stars">estrellas analizadas</p>
+      <dl>
+        <div><dt data-i18n="net_volunteers">voluntarios</dt><dd id="net-volunteers">—</dd></div>
+        <div><dt data-i18n="net_online">equipos conectados</dt><dd id="net-online">—</dd></div>
+      </dl>
+      <p class="muted small" id="net-batch"></p>
+    </article>
+  </section>
+
+  <section class="block">
+    <h2 data-i18n="stars_title">Tus estrellas</h2>
+    <p class="muted small" data-i18n="stars_hint">Las últimas estrellas que ha analizado este PC. Pulsa una para ver su curva de luz.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th data-i18n="th_star">Estrella</th><th data-i18n="th_when">Cuándo</th><th data-i18n="th_signals">Señales</th>
+          <th data-i18n="th_period">Mejor periodo</th><th>SNR</th><th></th>
+        </tr></thead>
+        <tbody id="stars"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="no-stars" hidden data-i18n="no_stars">Todavía no has terminado ninguna estrella. La primera suele tardar unos minutos.</p>
+  </section>
+
+  <section class="block settings">
+    <h2 data-i18n="settings_title">Ajustes</h2>
+    <form id="settings">
+      <label><span data-i18n="set_workers">Estrellas a la vez</span> <b id="workers-value"></b>
+        <input type="range" id="workers" min="1" max="8" step="1">
+        <small data-i18n="set_workers_hint">Cada estrella ocupa un núcleo del procesador.</small></label>
+      <label><span data-i18n="set_limit">Uso máximo de lo que tu PC deja libre</span> <b id="limit-value"></b>
+        <input type="range" id="limit" min="10" max="100" step="5">
+        <small data-i18n="set_limit_hint">Si usas el PC, Umbra baja solo en segundos.</small></label>
+      <label class="check"><input type="checkbox" id="autostart"> <span data-i18n="set_autostart">Arrancar Umbra al iniciar sesión en Windows</span></label>
+      <label><span data-i18n="set_theme">Tema</span>
+        <select id="theme">
+          <option value="oscuro" data-i18n="theme_dark">Oscuro</option>
+          <option value="claro" data-i18n="theme_light">Claro</option>
+          <option value="sistema" data-i18n="theme_system">Como el sistema</option>
+        </select></label>
+      <div class="actions"><button type="submit" data-i18n="save">Guardar</button><span class="muted small" id="saved" role="status"></span></div>
+    </form>
+    <div class="actions more">
+      <button type="button" class="ghost" id="change-token" data-i18n="change_token">Cambiar token</button>
+      <button type="button" class="ghost danger" id="quit" data-i18n="quit">Cerrar Umbra del todo</button>
+      <span class="muted small" data-i18n="close_hint">Si cierras la ventana, Umbra sigue trabajando en segundo plano (icono junto al reloj).</span>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2 data-i18n="activity_title">Actividad</h2>
+    <pre class="log" id="log"></pre>
+  </section>
+  </div>
+</main>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="sheet">
+    <div class="sheet-head"><h2 id="modal-title"></h2><button type="button" class="ghost" id="close" data-i18n="close">Cerrar</button></div>
+    <p class="muted small" id="modal-facts"></p>
+    <figure><img id="img-curve" alt=""><figcaption data-i18n="fig_curve">Curva de luz completa</figcaption></figure>
+    <figure id="fig-folded"><img id="img-folded" alt=""><figcaption data-i18n="fig_folded">Mejor señal, plegada en su periodo</figcaption></figure>
+    <p class="muted small" id="img-loading" data-i18n="img_loading">Si la curva ya no está en este PC, se descarga de MAST y se dibuja (puede tardar un minuto).</p>
+    <p class="muted small" id="img-missing" hidden data-i18n="img_missing">No se pudieron obtener las gráficas de esta estrella ahora. Prueba más tarde.</p>
+    <p class="links"><a id="link-archive" target="_blank" rel="noopener" data-i18n="link_archive">Ficha en el NASA Exoplanet Archive</a> · <a id="link-mast" target="_blank" rel="noopener" data-i18n="link_mast">Datos originales en MAST</a></p>
+  </div>
+</div>
+
+<footer>
+  <span id="folder"></span>
+  <a href="https://codevs.live/umbra/" target="_blank" rel="noopener">codevs.live/umbra</a>
+</footer>
+</body>
+</html>

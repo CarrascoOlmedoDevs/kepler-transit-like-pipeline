@@ -7,7 +7,8 @@ timeout /t 2 /nobreak >nul
 echo Abriendo el panel y aceptando equipos ayudantes de la red local...
 echo Si Windows pregunta por el firewall, permite el acceso en redes PRIVADAS.
 echo Este PC tambien analiza estrellas del reparto (1 a la vez).
-echo NO cierres esta ventana mientras quieras que los ayudantes trabajen.
+echo Panel desde otros equipos de la red: http://192.168.1.70:8768
+echo Si cierras esta ventana, el vigilante lo vuelve a abrir en segundo plano en 2 minutos.
 echo.
-".venv\Scripts\python.exe" panel_local.py --open --lan
+".venv\Scripts\python.exe" panel_local.py --open --lan --lan-panel
 pause

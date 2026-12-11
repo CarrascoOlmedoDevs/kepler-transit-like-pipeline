@@ -24,3 +24,7 @@
 .curve-figure figcaption{font-size:12.5px;color:var(--muted);margin-top:8px}
 #curves-extra{margin-top:16px}
 #curves-extra-imgs{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.volunteers-title{font-size:14px;margin:18px 0 4px}
+#cluster-volunteers .helper{align-items:center}
+#cluster-volunteers .helper span:nth-child(2){margin-left:auto;color:var(--muted)}
+#cluster-volunteers button{padding:4px 12px;font-size:12px}

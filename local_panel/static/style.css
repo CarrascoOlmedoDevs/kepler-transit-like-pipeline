@@ -1,9 +1,9 @@
 /* Sakanet: cielo nocturno, colores de estrellas reales y una curva de luz como firma. */
-@font-face{font-family:"Unbounded";src:url("/fonts/unbounded-400.woff2") format("woff2");font-weight:400;font-display:swap}
-@font-face{font-family:"Unbounded";src:url("/fonts/unbounded-600.woff2") format("woff2");font-weight:600;font-display:swap}
-@font-face{font-family:"Plex";src:url("/fonts/plex-400.woff2") format("woff2");font-weight:400;font-display:swap}
-@font-face{font-family:"Plex";src:url("/fonts/plex-500.woff2") format("woff2");font-weight:500;font-display:swap}
-@font-face{font-family:"Plex";src:url("/fonts/plex-600.woff2") format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"Unbounded";src:url("fonts/unbounded-400.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Unbounded";src:url("fonts/unbounded-600.woff2") format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"Plex";src:url("fonts/plex-400.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Plex";src:url("fonts/plex-500.woff2") format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Plex";src:url("fonts/plex-600.woff2") format("woff2");font-weight:600;font-display:swap}
 
 :root{
   color-scheme:dark;
@@ -137,3 +137,4 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}
   .stats strong{font-size:22px}
   .cnn-grid{grid-template-columns:repeat(2,1fr)}
 }
+.jobs-toggle{width:100%;margin-top:8px;font-size:12.5px;padding:8px 12px}

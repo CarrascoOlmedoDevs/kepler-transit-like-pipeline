@@ -11,7 +11,7 @@ import pandas as pd
 from config import Config
 from kepler_detector.mast import Curve, save_curve, load_curve
 from kepler_detector.bls import (Candidate, search, phase, harmonic_relation, harmonic_info,
-                                 deduplicate)
+                                 deduplicate, max_duration, transit_mask)
 from kepler_detector.features import extract, transit_consistency, FEATURES, binned_views
 from kepler_detector.preprocessing import preprocess
 from kepler_detector.vetting import vet, priority_score
@@ -102,24 +102,42 @@ class ScienceTests(unittest.TestCase):
         self.assertEqual(len(deduplicate([c, same, harmonic, other], curve.time)), 3)
 
     def test_adaptive_duration_expands_upper_boundary(self):
-        # Planeta de período largo con tránsito de ~14 h: la malla inicial (<= 0.45 d) se amplía
-        # y, al ser físicamente plausible, ya no se marca como borde (2.0 sí lo marcaba).
-        curve, _ = synthetic(period=40.0, duration=0.6, depth=0.004, days=400)
-        cfg = Config(period_max=60, coarse_points=1000, refine_peaks=3,
+        # 0.6 d a P=40 d es físico (límite ~0.65 d): la malla se amplía más allá de 0.45 sin alerta.
+        curve, _ = synthetic(period=40.0, duration=0.6, depth=0.004, days=200)
+        cfg = Config(period_max=100, coarse_points=1000, refine_peaks=3,
                      durations=(0.05, 0.1, 0.2, 0.3, 0.45))
         candidates, _ = search(curve, cfg, known_period=40.0)
         self.assertGreater(candidates[0].duration, 0.45)
+        self.assertAlmostEqual(candidates[0].duration, 0.6, delta=0.08)
         self.assertFalse(candidates[0].duration_at_boundary)
-        self.assertAlmostEqual(candidates[0].duration, 0.6, delta=0.1)
 
-    def test_unphysical_duration_is_capped_and_flagged(self):
-        # Caja de ~17 h con período de 5 d: imposible para un planeta (máximo ~7.8 h con factor 2.5).
-        from kepler_detector.bls import max_duration
+    def test_duration_capped_at_physical_limit_is_flagged(self):
+        # 0.7 d a P=5 d sólo cabe ante una gigante: se recorta al límite físico y se marca.
         curve, _ = synthetic(period=5.0, duration=0.7, depth=0.004, days=80)
-        cfg = Config(period_max=10, coarse_points=1000, refine_peaks=3)
+        cfg = Config(period_max=10, coarse_points=1000, refine_peaks=3,
+                     durations=(0.05, 0.1, 0.2, 0.3, 0.45))
         candidates, _ = search(curve, cfg, known_period=5.0)
         self.assertLessEqual(candidates[0].duration, max_duration(5.0, cfg) * 1.001)
         self.assertTrue(candidates[0].duration_at_boundary)
+
+    def test_protected_detrending_recovers_long_transit_depth(self):
+        # Tránsito de 13 h (500 ppm) sobre variabilidad de 300 ppm cada 20 d: sin protección
+        # el filtro se come ~15 % de la profundidad; protegido queda a menos de ~5 %.
+        curve, candidate = synthetic(period=40.0, duration=0.55, depth=0.0005, days=200)
+        curve.flux = curve.flux * (1 + 0.0003 * np.sin(2 * np.pi * curve.time / 20.0))
+        cfg = Config(period_max=100)
+        plain = extract(preprocess(curve, cfg), candidate)['depth_ppm']
+        protect = transit_mask(curve.time, candidate, 2.0)
+        refined = preprocess(curve, cfg, protect=protect)
+        protected = extract(refined, candidate)['depth_ppm']
+        self.assertLess(plain, 0.9 * 500)
+        self.assertAlmostEqual(protected, 500, delta=35)
+        # Sin máscara el resultado es idéntico al de la v2.2 (benchmark reproducible).
+        none = preprocess(curve, cfg, protect=np.zeros(len(curve.time), dtype=bool))
+        np.testing.assert_array_equal(none.flux, preprocess(curve, cfg).flux)
+        self.assertGreater(refined.metadata['protected_points'], 0)
+        with self.assertRaises(ValueError):
+            preprocess(curve, cfg, protect=protect[:-1])
 
     def test_transit_consistency_and_jackknife(self):
         curve, candidate = synthetic(days=45)

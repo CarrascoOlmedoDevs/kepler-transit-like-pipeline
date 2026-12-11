@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from local_panel.jobs import Manager, alive, parse_kics, read, stop_process, write
 from local_panel.worker import run, prepare_scan, claim_evaluation
-from panel_local import make_server
+from panel_local import make_server, panel_hosts
 
 
 class FakeProcess:
@@ -30,8 +30,13 @@ class LocalPanelTests(unittest.TestCase):
         self.manager = Manager(self.root, launcher=lambda *a, **k: self.proc)
 
     def tearDown(self):
+        # Hilo de ampliación de la reserva: que termine antes de borrar la carpeta (Windows).
+        deadline = time.time() + 10
+        while self.manager.replenishing and time.time() < deadline:
+            time.sleep(0.02)
         if self.manager.log_stream:
             self.manager.log_stream.close()
+        close_logging()
         self.tmp.cleanup()
 
     def create(self):
@@ -209,6 +214,31 @@ class LocalPanelTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_trusted_origin_behind_proxy(self):
+        server = make_server(self.root, 0, self.manager, origins=['https://codevs.live/'])
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        port = server.server_port
+        def request(method, path, data=None, headers=None):
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+            conn.request(method, path, json.dumps(data) if data is not None else None, headers or {})
+            response = conn.getresponse()
+            value = response.read()
+            conn.close()
+            return response.status, json.loads(value)
+        try:
+            token = request('GET', '/api/state')[1]['token']
+            headers = {'Content-Type': 'application/json', 'X-Panel-Token': token}
+            self.assertEqual(request('POST', '/api/jobs', {'kics': '123'},
+                                     {**headers, 'Origin': 'https://codevs.live'})[0], 201)
+            self.assertEqual(request('POST', '/api/jobs', {'kics': '123'},
+                                     {**headers, 'Origin': 'https://evil.example'})[0], 403)
+            self.assertEqual(request('GET', '/api/state', headers={'Host': 'codevs.live'})[0], 403)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_stop_owned_process_tree(self):
         # Only synthetic sleeping processes; no scientific scanner is invoked.
         code = 'import subprocess,sys,time; p=subprocess.Popen([sys.executable,"-c","import time;time.sleep(60)"]);print(p.pid,flush=True);time.sleep(60)'
@@ -233,7 +263,7 @@ if __name__ == '__main__':
     unittest.main()
 
 
-from kepler_detector.utils import setup  # noqa: E402
+from kepler_detector.utils import setup, close_logging  # noqa: E402
 from local_panel.jobs import write  # noqa: E402
 
 
@@ -270,3 +300,31 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual(data['without_model'], 0)
             manager.watch(7, 'remove')
             self.assertEqual(manager.overview()['watchlist'], [])
+            # Descartar a mano una señal (por estrella y periodo) la saca de "para revisar".
+            manager.dismiss(7, 3.2, 'add', 'FAP 95 %')
+            data = manager.overview()
+            self.assertEqual(data['follow'], [])
+            self.assertEqual(data['labels'].get('revisar', 0), 0)
+            self.assertEqual([(d['kic'], d['note'], d['job']) for d in data['dismissed']],
+                             [(7, 'FAP 95 %', 'aaaaaaaaaaaaaaa2')])
+            # Otro periodo en la misma estrella no queda afectado.
+            manager.dismiss(7, 3.2, 'remove')
+            manager.dismiss(7, 9.9, 'add', 'otra señal')
+            self.assertEqual(len(manager.overview()['follow']), 2)
+            manager.dismiss(7, 9.9, 'remove')
+            self.assertEqual(manager.overview()['dismissed'], [])
+            close_logging()  # Windows no borra un pipeline.log abierto
+
+
+class PanelHostsTests(unittest.TestCase):
+    def test_loopback_only_by_default(self):
+        self.assertEqual(panel_hosts(8768), {'127.0.0.1:8768', 'localhost:8768'})
+
+    def test_lan_panel_adds_only_this_pc(self):
+        from unittest import mock
+        with mock.patch('local_panel.cluster.lan_addresses', return_value=['192.168.1.70']), \
+                mock.patch('socket.gethostname', return_value='PC-SAKA'):
+            hosts = panel_hosts(8768, public=True)
+        self.assertEqual(hosts, {'127.0.0.1:8768', 'localhost:8768', '192.168.1.70:8768',
+                                 'PC-SAKA:8768', 'pc-saka:8768'})
+        self.assertNotIn('evil.example:8768', hosts)  # Sin comodín: protege del DNS rebinding.

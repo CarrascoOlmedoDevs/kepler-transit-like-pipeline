@@ -55,6 +55,7 @@ class TessCatalogTests(unittest.TestCase):
             self.assertEqual(len(batches), 4)
             self.assertEqual(list(pd.read_csv(batches[0]).columns), ['queue_rank', 'tic', 'sector'])
             self.assertEqual(second['total_batches'], 4)
+            close_logging()  # Windows no borra un pipeline.log abierto
 
     def test_uncalibrated_model_never_prioritario(self):
         row = dict(rf_probability=0.95, cnn_probability=0.9, priority_score=70, depth_snr=40,

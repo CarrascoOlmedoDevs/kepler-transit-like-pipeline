@@ -9,15 +9,15 @@ let mission = 'kepler';
 const PREFIX = {kepler: 'KIC', tess: 'TIC'};
 const starName = (id, m) => `${PREFIX[m || mission] || 'KIC'} ${id}`;
 async function loadMode() {
-  const response = await fetch('/api/settings');
+  const response = await fetch('api/settings');
   mission = (await response.json()).mission || 'kepler';
   document.body.dataset.mission = mission;
   for (const button of document.querySelectorAll('.mode-switch button')) {
     button.classList.toggle('on', button.dataset.mission === mission);
     button.onclick = async () => {
       if (button.dataset.mission === mission) return;
-      if (!token) token = (await (await fetch('/api/state')).json()).token;
-      const result = await fetch('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json',
+      if (!token) token = (await (await fetch('api/state')).json()).token;
+      const result = await fetch('api/settings', {method: 'POST', headers: {'Content-Type': 'application/json',
         'X-Panel-Token': token}, body: JSON.stringify({mission: button.dataset.mission})});
       if (result.ok) location.href = location.pathname;  // Recargar en el nuevo modo.
     };
@@ -54,7 +54,7 @@ function kpi(value, label, hint) {
 
 function openLink(job, kic) {
   const link = node('a', 'Abrir →', 'open');
-  link.href = `/control?job=${encodeURIComponent(job)}&kic=${encodeURIComponent(kic)}`;
+  link.href = `control?job=${encodeURIComponent(job)}&kic=${encodeURIComponent(kic)}`;
   return link;
 }
 
@@ -62,8 +62,22 @@ function followButton(kic, watched) {
   const button = node('button', watched ? '★ Siguiendo' : '☆ Seguir', watched ? 'secondary follow on' : 'secondary follow');
   button.onclick = async () => {
     try {
-      if (watched) await api('/api/watch', {kic, action: 'remove'});
-      else await api('/api/watch', {kic, action: 'add', note: prompt(`Nota para ${starName(kic)} (opcional):`) || ''});
+      if (watched) await api('api/watch', {kic, action: 'remove'});
+      else await api('api/watch', {kic, action: 'add', note: prompt(`Nota para ${starName(kic)} (opcional):`) || ''});
+      await refresh();
+    } catch (error) { msg(error.message); }
+  };
+  return button;
+}
+
+function dismissButton(row) {
+  const button = node('button', 'Descartar', 'secondary');
+  button.title = 'Quitarla de esta lista tras revisarla (se puede recuperar)';
+  button.onclick = async () => {
+    const note = prompt(`¿Por qué descartas la señal de ${fixed(row.period_days, 2)} d de ${starName(row.kic)}? (p. ej. FAP 95 %, variabilidad)`);
+    if (note === null) return;
+    try {
+      await api('api/dismiss', {kic: row.kic, period: Number(row.period_days), action: 'add', note});
       await refresh();
     } catch (error) { msg(error.message); }
   };
@@ -74,7 +88,7 @@ function card(row, watched) {
   const box = node('article', null, 'star ' + row.label);
   if (/^candidate_[0-9]+_folded\.png$/.test(row.plot_file || '')) {
     const link = document.createElement('a');
-    link.href = `/files/${row.job}/${row.kic}/${row.plot_file}`;
+    link.href = `files/${row.job}/${row.kic}/${row.plot_file}`;
     link.target = '_blank';
     link.rel = 'noopener';
     const img = document.createElement('img');
@@ -108,7 +122,7 @@ function card(row, watched) {
   const meta = node('p', `Candidato ${row.rank} · analizada ${new Date(row.analyzed * 1000).toLocaleDateString()}${row.by ? ' por ' + row.by : ''}`, 'small muted');
   box.append(meta);
   const actions = node('div', null, 'actions');
-  actions.append(followButton(row.kic, watched), openLink(row.job, row.kic));
+  actions.append(followButton(row.kic, watched), dismissButton(row), openLink(row.job, row.kic));
   box.append(actions);
   return box;
 }
@@ -154,6 +168,8 @@ function render(data) {
       : `Ninguna señal seria ni para revisar entre las ${data.stars.toLocaleString('es-ES')} estrellas analizadas. Es lo normal: la mayoría de estrellas no tienen planetas en tránsito.`;
 
   renderTeam(data.team || []);
+  renderCampaigns(data.campaigns || []);
+  renderDismissed(data.dismissed || []);
   renderRecent(data.recent || []);
 
   $('watch-section').hidden = !data.watchlist.length;
@@ -166,11 +182,59 @@ function render(data) {
     if (entry.job) actions.append(openLink(entry.job, entry.kic));
     else actions.append(node('span', 'aún sin analizar', 'muted small'));
     const remove = node('button', 'Dejar de seguir', 'secondary');
-    remove.onclick = async () => { await api('/api/watch', {kic: entry.kic, action: 'remove'}); refresh(); };
+    remove.onclick = async () => { await api('api/watch', {kic: entry.kic, action: 'remove'}); refresh(); };
     actions.append(remove);
     row.append(text, actions);
     $('watchlist').append(row);
   }
+}
+
+function renderDismissed(list) {
+  $('dismissed-section').hidden = !list.length;
+  $('dismissed').replaceChildren(...list.map(entry => {
+    const row = node('div', null, 'watch-row');
+    const text = node('div');
+    text.append(node('strong', `${starName(entry.kic)} · ${fixed(entry.period_days, 2)} d`),
+                node('span', entry.note || 'sin motivo', 'muted small'));
+    const actions = node('div', null, 'actions');
+    if (entry.job) actions.append(openLink(entry.job, entry.kic));
+    const restore = node('button', 'Recuperar', 'secondary');
+    restore.onclick = async () => {
+      try {
+        await api('api/dismiss', {kic: entry.kic, period: Number(entry.period_days), action: 'remove'});
+        await refresh();
+      } catch (error) { msg(error.message); }
+    };
+    actions.append(restore);
+    row.append(text, actions);
+    return row;
+  }));
+}
+
+function renderCampaigns(campaigns) {
+  $('campaign-section').hidden = !campaigns.length;
+  const box = $('campaign');
+  box.replaceChildren();
+  let done = 0, total = 0;
+  for (const c of campaigns) {
+    done += c.complete + c.failed;
+    total += c.total;
+    const row = document.createElement('div');
+    row.className = 'campaign-row';
+    const name = document.createElement('span');
+    name.textContent = c.name.replace(/^control: /, '').replace(/_/g, ' ');
+    const bar = document.createElement('div');
+    bar.className = 'campaign-bar';
+    const fill = document.createElement('span');
+    fill.style.width = `${c.total ? 100 * (c.complete + c.failed) / c.total : 0}%`;
+    bar.append(fill);
+    const count = document.createElement('span');
+    count.className = 'muted small';
+    count.textContent = `${c.complete + c.failed}/${c.total}` + (c.running ? ` · ${c.running} en curso` : '') + (c.failed ? ` · ${c.failed} fallidas` : '');
+    row.append(name, bar, count);
+    box.append(row);
+  }
+  $('campaign-total').textContent = total ? `${done} de ${total} estrellas` : '';
 }
 
 function renderTeam(team) {
@@ -194,10 +258,10 @@ function renderRecent(recent) {
   $('recent').replaceChildren(...recent.map(star => {
     const tile = document.createElement('a');
     tile.className = 'tile';
-    tile.href = `/control?job=${encodeURIComponent(star.job)}&kic=${encodeURIComponent(star.kic)}`;
+    tile.href = `control?job=${encodeURIComponent(star.job)}&kic=${encodeURIComponent(star.kic)}`;
     const file = /^candidate_[0-9]+_folded\.png$/.test(star.plot_file || '') ? star.plot_file : 'lightcurve.png';
     const img = document.createElement('img');
-    img.src = `/files/${star.job}/${star.kic}/${file}`;
+    img.src = `files/${star.job}/${star.kic}/${file}`;
     img.loading = 'lazy';
     img.alt = `Curva de ${starName(star.kic)}`;
     img.onerror = () => img.remove();
@@ -214,8 +278,8 @@ function renderRecent(recent) {
 
 async function refresh() {
   try {
-    if (!token) token = (await api('/api/state')).token;
-    render(await api('/api/overview?mission=' + mission));
+    if (!token) token = (await api('api/state')).token;
+    render(await api('api/overview?mission=' + mission));
     msg('');
   } catch (error) {
     msg('No se pudo actualizar: ' + error.message);
@@ -226,8 +290,8 @@ $('review-more').onclick = () => { reviewLimit += 12; render(lastOverview); };
 
 // Fondo real de la misión (imágenes de la NASA descargadas con DESCARGAR_IMAGENES_NASA.bat).
 const ART = {
-  kepler: {file: '/img/kepler-field.jpg', credit: 'Fondo: campo de visión de Kepler. NASA/Ames/JPL-Caltech.'},
-  tess: {file: '/img/tess-south.jpg', credit: 'Fondo: cielo austral de TESS. NASA/MIT/TESS y Ethan Kruse (USRA).'},
+  kepler: {file: 'img/kepler-field.jpg', credit: 'Fondo: campo de visión de Kepler. NASA/Ames/JPL-Caltech.'},
+  tess: {file: 'img/tess-south.jpg', credit: 'Fondo: cielo austral de TESS. NASA/MIT/TESS y Ethan Kruse (USRA).'},
 };
 function loadArt() {
   const art = ART[mission];

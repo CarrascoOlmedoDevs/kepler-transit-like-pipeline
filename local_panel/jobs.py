@@ -15,6 +15,12 @@ import time
 ACTIVE = {'running', 'pausing', 'stopping'}
 
 
+def child_env():
+    """Entorno de los procesos hijos: salida en UTF-8 (en Windows sería cp1252 y las tildes
+    del worker.log llegarían corruptas al panel)."""
+    return {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'}
+
+
 def read(path, default=None):
     try:
         return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -119,6 +125,8 @@ class Manager:
         self.replenishing = set()
         self.import_blind()
         self.ensure_cnn_state()
+        from kepler_detector import triage
+        triage.set_bad_days(read(self.root / 'data/bad_days.json', {}).get('days', []))
         for path in self.folder.glob('*/state.json'):
             state = read(path)
             if state.get('kind') == 'cluster':
@@ -280,11 +288,20 @@ class Manager:
                 active = read(self.jobdir(self.active) / 'state.json', {})
                 waiting = self.active if active.get('batch_index') and mission_of(active) == mission else None
             if waiting is None:  # Un lote repartido en curso cuenta como análisis activo.
-                for path in self.folder.glob('*/state.json'):
-                    other = read(path, {})
-                    if other.get('kind') == 'cluster' and other.get('batch_index') and \
-                            mission_of(other) == mission and other.get('status') in ('running', 'paused'):
-                        waiting = other['id']
+                def lots():
+                    found = [read(path, {}) for path in self.folder.glob('*/state.json')]
+                    return [other for other in found
+                            if other.get('kind') == 'cluster' and other.get('batch_index') and
+                            mission_of(other) == mission and other.get('status') in ('running', 'paused')]
+                # «Automatizar» es la orden explícita de seguir: reanuda los lotes que un reinicio del
+                # panel dejó pausados. Si no, la secuencia esperaría para siempre a un lote pausado.
+                if self.cluster and self.cluster.server:
+                    for other in lots():
+                        if other['status'] == 'paused':
+                            self.cluster.action(other['id'], 'resume')
+                pending = lots()  # Releer: un lote reanudado sin estrellas pendientes ya terminó.
+                if pending:  # Con varios abiertos, el más avanzado marca el siguiente lote.
+                    waiting = max(pending, key=lambda other: other['batch_index'])['id']
             next_batch = 1
             if waiting:
                 current = read(self.jobdir(waiting) / 'state.json')
@@ -295,14 +312,7 @@ class Manager:
                 else:
                     raise ValueError('El analisis activo no coincide con un lote de descubrimiento.')
             else:
-                handled = set()
-                for path in self.folder.glob('*/state.json'):
-                    state = read(path, {})
-                    if mission_of(state) != mission or state.get('task') == 'build':
-                        continue
-                    for kic, status in state.get('stars', {}).items():
-                        if status in ('complete', 'failed'):
-                            handled.add(int(kic))
+                handled = self._handled_ids(mission)
                 for index, path in enumerate(files, 1):
                     if not set(self._batch_ids(path, info['column'])).issubset(handled):
                         next_batch = index
@@ -362,6 +372,18 @@ class Manager:
             write(path, automation)
             self.replenishing.discard(mission)
 
+    def _handled_ids(self, mission):
+        """Estrellas de la misión ya analizadas (completas o fallidas) en cualquier trabajo."""
+        handled = set()
+        for path in self.folder.glob('*/state.json'):
+            state = read(path, {})
+            if mission_of(state) != mission or state.get('task') == 'build':
+                continue
+            for kic, status in state.get('stars', {}).items():
+                if status in ('complete', 'failed'):
+                    handled.add(int(kic))
+        return handled
+
     def _advance_discovery(self):
         for mission in DISCOVERY:
             self._advance_one(mission)
@@ -392,6 +414,11 @@ class Manager:
             return
         files = self._batch_files(mission)
         number = int(automation.get('next_batch', 1))
+        # Saltar lotes ya analizados enteros (p. ej. el reparto se adelantó a un lote pausado):
+        # si no, al terminar el pausado se repetirían todos los posteriores.
+        handled = self._handled_ids(mission)
+        while number <= len(files) and set(self._batch_ids(files[number - 1], info['column'])).issubset(handled):
+            number += 1
         if len(files) - number + 1 <= 25 and mission not in self.replenishing:
             # En segundo plano: consultar la NASA no debe congelar el panel ni el reparto.
             self.replenishing.add(mission)
@@ -504,7 +531,7 @@ class Manager:
             self.log_stream = (folder / 'worker.log').open('ab', buffering=0)
             try:
                 self.process = self.launcher(
-                    args, cwd=str(self.root), stdout=self.log_stream, stderr=subprocess.STDOUT,
+                    args, cwd=str(self.root), stdout=self.log_stream, stderr=subprocess.STDOUT, env=child_env(),
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                     start_new_session=os.name != 'nt',
                 )
@@ -529,8 +556,9 @@ class Manager:
             write(self.folder / 'cnn/state.json', state)
             self.refresh()
 
-    def create(self, value, distributed=False, mission=None):
+    def create(self, value, distributed=False, mission=None, campaign=None):
         ids = parse_kics(value)
+        campaign = str(campaign).strip()[:60] if campaign else None
         mission = mission or self.mode()
         if mission not in DISCOVERY:
             raise ValueError('Misión desconocida')
@@ -540,9 +568,13 @@ class Manager:
                 if not self.cluster or not self.cluster.server:
                     raise ValueError('Abre el panel en modo red (ABRIR_PANEL_RED.bat) para repartir.')
                 job = secrets.token_hex(8)
+                name = (f'Campaña: {campaign} ({len(ids)} estrellas)' if campaign else
+                        f'Reparto de {len(ids)} estrella(s)' + (' TESS' if mission == 'tess' else ''))
                 write(self.folder / job / 'state.json', dict(
-                    id=job, kind='cluster', name=f'Reparto de {len(ids)} estrella(s)' + (' TESS' if mission == 'tess' else ''),
-                    mission=mission,
+                    id=job, kind='cluster', name=name, mission=mission,
+                    # Campaña (p. ej. control con planetas conocidos): se analiza aparte y no entra
+                    # en el resumen ni en las cifras públicas de descubrimiento.
+                    **({'campaign': campaign} if campaign else {}),
                     ids=ids, stars={str(k): 'pending' for k in ids}, status='running', current=None,
                     pid=None, error=None, created=time.time()))
                 return job
@@ -564,6 +596,7 @@ class Manager:
         try:
             self.process = self.launcher([sys.executable, '-u', '-m', 'local_panel.worker',
                   str(self.root), job, str(os.getpid())], cwd=str(self.root), stdout=self.log_stream, stderr=subprocess.STDOUT,
+                  env=child_env(),
                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                   start_new_session=os.name != 'nt')
         except Exception:
@@ -671,6 +704,15 @@ class Manager:
     def _watch_key(kic, mission):
         return str(int(kic)) if mission == 'kepler' else f'{mission}:{int(kic)}'
 
+    def _update_bad_days(self, candidates):
+        """Recalcula los días malos de Kepler con todas las estrellas y los aplica al triage."""
+        from kepler_detector import systematics, triage
+        result = systematics.bad_days(candidates)
+        triage.set_bad_days(result['days'])
+        previous = read(self.root / 'data/bad_days.json', {})
+        if previous.get('days') != result['days'] or previous.get('stars') != result['stars']:
+            write(self.root / 'data/bad_days.json', dict(result, updated=time.time()))
+
     def overview(self, mission=None):
         """Último resultado de cada estrella de una misión en todos los trabajos + seguimiento."""
         from kepler_detector.triage import assess_candidate
@@ -678,7 +720,7 @@ class Manager:
         if mission not in DISCOVERY:
             raise ValueError('Misión desconocida')
         states = [s for s in self.snapshot() if s.get('task') != 'build' and s.get('id') not in ('blind', 'cnn')
-                  and mission_of(s) == mission]
+                  and mission_of(s) == mission and not s.get('campaign')]
         latest = {}
         for state in states:  # Orden de creación: el análisis más reciente de cada estrella gana.
             for kic, status in state.get('stars', {}).items():
@@ -686,26 +728,37 @@ class Manager:
                     latest[int(kic)] = state
         rows, labels, without_model, recent = [], {}, set(), []
         rank_order = {'prioritario': 0, 'revisar': 1, 'débil': 2, 'debil': 2, 'descartable': 3}
+        candidates = {}
+        for kic, state in latest.items():
+            with (self.star_folder(state, kic) / 'candidates.csv').open(encoding='utf-8', newline='') as stream:
+                candidates[kic] = list(csv.DictReader(stream))
+        if mission == 'kepler':
+            self._update_bad_days(candidates)
+        dismissed = self._dismissed(mission)
         for kic, state in latest.items():
             path = self.star_folder(state, kic) / 'candidates.csv'
             best = None
-            with path.open(encoding='utf-8', newline='') as stream:
-                for row in csv.DictReader(stream):
-                    assessment = assess_candidate(row)
-                    label = assessment['triage_label']
-                    labels[label] = labels.get(label, 0) + 1
-                    key = (rank_order.get(label, 4), -self._float(row.get('priority_score')))
-                    if best is None or key < best[0]:
-                        best = (key, row, label)
-                    if str(row.get('rf_available', '')).lower() != 'true':
-                        without_model.add(kic)
-                    if label not in ('prioritario', 'revisar'):
-                        continue
-                    item = {key: row.get(key, '') for key in self.OVERVIEW_FIELDS}
-                    item.update(kic=kic, job=state['id'], analyzed=state['created'],
-                                by=(state.get('done_by') or {}).get(str(kic), ''),
-                                label=label, reason=assessment['triage_reason'])
-                    rows.append(item)
+            for row in candidates[kic]:
+                assessment = assess_candidate(row)
+                label = assessment['triage_label']
+                note = self._dismissal(dismissed, self._watch_key(kic, mission), row.get('period_days'))
+                if note is not None and label in ('prioritario', 'revisar'):
+                    label = 'descartable'  # Descartada a mano tras el seguimiento (FAP, tránsitos…).
+                    assessment = dict(assessment, triage_label=label,
+                                      triage_reason='descartada a mano' + (f': {note}' if note else ''))
+                labels[label] = labels.get(label, 0) + 1
+                key = (rank_order.get(label, 4), -self._float(row.get('priority_score')))
+                if best is None or key < best[0]:
+                    best = (key, row, label)
+                if str(row.get('rf_available', '')).lower() != 'true':
+                    without_model.add(kic)
+                if label not in ('prioritario', 'revisar'):
+                    continue
+                item = {key: row.get(key, '') for key in self.OVERVIEW_FIELDS}
+                item.update(kic=kic, job=state['id'], analyzed=state['created'],
+                            by=(state.get('done_by') or {}).get(str(kic), ''),
+                            label=label, reason=assessment['triage_reason'])
+                rows.append(item)
             # "Últimas analizadas": la mejor señal de cada estrella (o su curva completa si no hay).
             entry = dict(kic=kic, job=state['id'], finished=path.stat().st_mtime,
                          by=(state.get('done_by') or {}).get(str(kic), ''), label=None)
@@ -732,7 +785,18 @@ class Manager:
                      current_mission=mission_of(read(self.folder / h['current'].split(':')[0] / 'state.json', {}))
                      if h.get('current') else None)
                 for h in helpers]
+        rejected = [dict(entry, kic=int(key.rpartition(':')[2]), job=(latest.get(int(key.rpartition(':')[2])) or {}).get('id'))
+                    for key, entries in dismissed.items() for entry in entries]
+        campaigns = []
+        for state in self.snapshot():
+            if state.get('campaign') and mission_of(state) == mission:
+                values = list(state.get('stars', {}).values())
+                campaigns.append(dict(id=state['id'], name=state['campaign'], status=state.get('status'),
+                                      total=len(values), complete=values.count('complete'),
+                                      failed=values.count('failed'), running=values.count('running')))
         return dict(stars=len(latest), candidates=sum(labels.values()), labels=labels, follow=rows,
+                    campaigns=campaigns,
+                    dismissed=sorted(rejected, key=lambda d: -d.get('added', 0)),
                     recent=recent, team=team,
                     watchlist=sorted(followed, key=lambda f: -f.get('added', 0)),
                     without_model=len(without_model), model=read(model, None) if model.exists() else None,
@@ -767,6 +831,46 @@ class Manager:
                 raise ValueError('Acción desconocida')
             write(path, watch)
             return watch
+
+    # Señales descartadas a mano: por estrella y periodo. Si un análisis nuevo encuentra otra
+    # señal (otro periodo) en la misma estrella, esa sí vuelve a aparecer.
+    DISMISS_TOLERANCE = 0.01
+
+    def _dismissed(self, mission):
+        found = read(self.folder / 'dismissed.json', {}) or {}
+        return {key: entries for key, entries in found.items()
+                if (key.rpartition(':')[0] or 'kepler') == mission}
+
+    def _dismissal(self, dismissed, key, period):
+        """Nota del descarte si (estrella, periodo) está descartado; None si no."""
+        period = self._float(period)
+        for entry in dismissed.get(key, []):
+            reference = self._float(entry.get('period_days'))
+            if reference and abs(period - reference) <= self.DISMISS_TOLERANCE * reference:
+                return entry.get('note', '')
+        return None
+
+    def dismiss(self, kic, period, action, note='', mission=None):
+        kic, period = int(kic), self._float(period)
+        mission = mission or self.mode()
+        if kic <= 0 or period <= 0 or mission not in DISCOVERY:
+            raise ValueError('Identificador o periodo inválido')
+        key = self._watch_key(kic, mission)
+        with self.lock:
+            path = self.folder / 'dismissed.json'
+            found = read(path, {}) or {}
+            entries = [e for e in found.get(key, [])
+                       if abs(self._float(e.get('period_days')) - period) > self.DISMISS_TOLERANCE * period]
+            if action == 'add':
+                entries.append({'period_days': period, 'note': str(note or '')[:500], 'added': time.time()})
+            elif action != 'remove':
+                raise ValueError('Acción desconocida')
+            if entries:
+                found[key] = entries
+            else:
+                found.pop(key, None)
+            write(path, found)
+            return found
 
     def result_path(self, job, kic, filename):
         state = read(self.jobdir(job) / 'state.json')

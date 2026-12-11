@@ -3,6 +3,7 @@ import logging
 import time
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -13,7 +14,7 @@ from .bls import (search, transit_mask, duplicate, harmonic_info, CandidateFamil
 from .features import extract, transit_consistency, FEATURES, CONSISTENCY_FEATURES
 from .vetting import vet, priority_score
 from .crossmatch import match
-from .ml import load_model, predict
+from .ml import load_model, predict, model_path
 from .schema import FEATURE_SCHEMA_HASH
 from .utils import setup, fingerprint, file_hash, atomic_csv, atomic_json
 from . import FEATURE_VERSION, PIPELINE_VERSION
@@ -84,6 +85,47 @@ def noise_floor(peaks, period, span=3.0):
     return max(comparable) if comparable else float('nan')
 
 
+def noise_floor_near(curve, flipped, period, config, span=3.0):
+    """Suelo de ruido para `period`. Si la búsqueda invertida global sólo dejó picos lejanos
+    (p. ej. la variabilidad de la estrella llena los 12 picos con periodos de pocos días), se
+    repite la búsqueda invertida sólo en [P/span, P·span]: sin esto las señales de periodo
+    largo se quedaban sin suelo de ruido y pasaban a «revisar» aunque fueran ruido."""
+    floor = noise_floor(flipped, period, span)
+    if np.isfinite(floor):
+        return floor
+    low = max(config.period_min, period / span)
+    high = min(config.period_max, period * span)
+    if high <= low * 1.01:
+        return floor
+    try:
+        return noise_floor(inverted_peaks(curve, replace(config, period_min=low, period_max=high)), period, span)
+    except ValueError:  # Configuración o curva no válidas para ese rango: sin suelo.
+        return floor
+
+
+PROTECT_WIDTH = 2.0  # Duraciones protegidas alrededor de cada tránsito (margen por error en D y T0).
+
+
+def protected_measurement(raw, residual, protected, selected, config):
+    """Vuelve a quitar la tendencia con los tránsitos excluidos y mide de nuevo la señal.
+
+    Las features del RF se miden como en el entrenamiento (sin protección); estas columnas
+    dan la profundidad/SNR sin la parte del tránsito absorbida por el filtro."""
+    nan = float('nan')
+    result = {'protected_depth_ppm': nan, 'protected_depth_snr': nan, 'depth_recovery_ratio': nan}
+    try:
+        protect = np.zeros(len(raw.time), dtype=bool)
+        for candidate in [*protected, selected]:
+            protect |= transit_mask(raw.time, candidate, PROTECT_WIDTH)
+        refined = preprocess(raw, config, protect=protect)
+        refined = refined.subset(np.isin(refined.time, residual.time))
+        measured = extract(refined, selected)
+    except ValueError:
+        return result
+    result.update(protected_depth_ppm=measured['depth_ppm'], protected_depth_snr=measured['depth_snr'])
+    return result
+
+
 def build_families(rows, candidates, time):
     """Agrupa globalmente aliases de periodo y armónicos N/1/N."""
     families = []
@@ -151,8 +193,70 @@ def read_candidates(path):
         return pd.DataFrame()
 
 
+def prune_images(output, result, raw, cnn_pending=None):
+    """Guarda las imágenes sólo de las señales para revisar (prioritario/revisar); las del ruido
+    se borran para no gastar disco ni red. Sin ninguna señal así, la estrella se queda sin imágenes
+    (los CSV y metadata.json se conservan). Devuelve True si cambió algún plot_file."""
+    from .triage import assess_candidate
+    keep = set()
+    for row in (result.to_dict('records') if len(result) else []):
+        probe = dict(row)
+        if pd.isna(probe.get('cnn_probability')) and int(probe.get('detection_order', 0)) in (cnn_pending or {}):
+            probe['cnn_probability'] = 1.0  # La CNN la calcula luego el coordinador: no descartar todavía.
+        assessment = assess_candidate(probe)
+        # Sin RF (análisis sin modelos) el triage no puede juzgar: se conserva todo.
+        if pd.isna(probe.get('rf_probability')) or assessment['triage_serious'] or assessment['triage_review']:
+            keep.add(row.get('plot_file'))
+    changed = False
+    for frame in (result, raw):
+        if len(frame) and 'plot_file' in frame:
+            drop = ~frame['plot_file'].isin(keep)
+            changed |= bool(drop.any())
+            frame.loc[drop, 'plot_file'] = ''
+    for image in output.glob('*.png'):
+        if image.name not in keep and (not keep or image.name.startswith('candidate_')):
+            image.unlink(missing_ok=True)
+    return changed
+
+
+def add_null_fap(result, raw, curve, cnn_pending=None):
+    """FAP rápida (null_fap) para las señales largas que irían a prioritario/revisar. Si la FAP es
+    alta, añade 'high-fap' a vetting_flags (alerta grave en el triage). Modifica ambos frames."""
+    from .triage import assess_candidate
+    from .null_fap import null_fap, MIN_PERIOD_DAYS, MAX_FAP
+    for frame in (result, raw):
+        if len(frame):
+            frame['null_fap'] = np.nan
+            frame['null_median_snr'] = np.nan
+    if not len(result):
+        return
+    for index, row in result.iterrows():
+        period = float(row.get('period_days', np.nan))
+        if not period >= MIN_PERIOD_DAYS or pd.isna(row.get('rf_probability')):
+            continue
+        probe = dict(row)
+        order = int(probe.get('detection_order', 0))
+        if pd.isna(probe.get('cnn_probability')) and order in (cnn_pending or {}):
+            probe['cnn_probability'] = 1.0
+        assessment = assess_candidate(probe)
+        if not (assessment['triage_serious'] or assessment['triage_review']):
+            continue
+        fap, median = null_fap(curve, period, float(row['epoch_bkjd']), float(row['duration_hours']) / 24, seed=order)
+        same = raw['detection_order'] == order if 'detection_order' in raw else None
+        for frame, where in ((result, index), (raw, same)):
+            if where is None or (frame is raw and not where.any()):
+                continue
+            frame.loc[where, 'null_fap'] = fap
+            frame.loc[where, 'null_median_snr'] = median
+            if fap > MAX_FAP:
+                flags = str(frame.loc[where, 'vetting_flags'].iloc[0] if frame is raw else frame.at[where, 'vetting_flags'])
+                flags = '|'.join([f for f in flags.split('|') if f and f != 'nan'] + ['high-fap'])
+                frame.loc[where, 'vetting_flags'] = flags
+        logging.getLogger('kepler').info('Candidato P=%.3fd: FAP rápida %.2f (mediana nula %.1f)', period, fap, median)
+
+
 def signature(root, config, no_model=False, mission='kepler'):
-    model = root / 'models/kepler_rf.joblib'
+    model = model_path(root, mission)
     cnn_model = root / 'models/kepler_exominer_lite.keras'
     cnn_metadata = root / 'models/kepler_exominer_lite_metadata.json'
     catalog = root / 'data/koi_dr25.csv'
@@ -177,19 +281,29 @@ def scan(root, kic, config, force=False, no_model=False, semaphore=None, mission
     started = time.monotonic()
     output = root / 'results' / info.folder(kic)
     output.mkdir(parents=True, exist_ok=True)
+    (output / 'cnn_inputs.npz').unlink(missing_ok=True)  # entradas CNN de un análisis anterior
     meta_path = output / 'metadata.json'
-    artifact = None if no_model else load_model(root)
+    artifact = None if no_model else load_model(root, mission)
+    # Probabilidades válidas sólo si el modelo se entrenó con datos de esta misión.
+    rf_calibrated = bool(artifact) and artifact.get('mission', 'kepler') == mission
     cnn_predictor = None
+    # Sin TensorFlow (ayudantes AMD) pero con modelo CNN: se guardan las entradas y el coordinador puntúa.
+    cnn_deferred = False
+    cnn_pending = {}
     if not no_model:
         try:
             from .cnn import load_predictor
             cnn_predictor = load_predictor(root)
         except RuntimeError as error:
-            logger.warning('CNN no disponible: %s', error)
+            cnn_deferred = (root / 'models/kepler_exominer_lite.keras').exists()
+            logger.warning('CNN no disponible: %s%s', error,
+                           '; el coordinador la calculará' if cnn_deferred else '')
     sig = signature(root, config, no_model, mission)
-    if not info.calibrated and not no_model:
+    if not info.calibrated and not no_model and not rf_calibrated:
         logger.warning('%s: RF/CNN entrenados con Kepler; probabilidades no calibradas para %s',
                        name, info.lk_mission)
+    elif not info.calibrated and not no_model:
+        logger.info('%s: RF propio de %s; la CNN sigue siendo de Kepler', name, info.lk_mission)
     if meta_path.exists() and not force:
         previous = json.loads(meta_path.read_text(encoding='utf-8'))
         if previous.get('signature') == sig and previous.get('status') == 'complete':
@@ -259,8 +373,11 @@ def scan(root, kic, config, force=False, no_model=False, semaphore=None, mission
         if flipped is None:
             flipped = inverted_peaks(curve, config)
         combined = {**features, **consistency,
-                    'noise_floor_snr': noise_floor(flipped, selected.period),
-                    'inverted_max_snr': max((snr for _, snr in flipped), default=float('nan'))}
+                    'noise_floor_snr': noise_floor_near(curve, flipped, selected.period, config),
+                    'inverted_max_snr': max((snr for _, snr in flipped), default=float('nan')),
+                    **protected_measurement(raw, residual, found, selected, config)}
+        if features['depth_ppm'] > 0:
+            combined['depth_recovery_ratio'] = combined['protected_depth_ppm'] / features['depth_ppm']
         cnn_probability = np.nan
         if cnn_predictor is not None:
             try:
@@ -268,10 +385,16 @@ def scan(root, kic, config, force=False, no_model=False, semaphore=None, mission
                 cnn_probability = predict_candidate(cnn_predictor, residual, selected, features)
             except ValueError as error:
                 logger.warning('%s: candidato CNN no medible: %s', name, error)
+        elif cnn_deferred:
+            try:
+                from .cnn import candidate_inputs
+                cnn_pending[iteration + 1] = candidate_inputs(residual, selected, features)
+            except ValueError as error:
+                logger.warning('%s: candidato CNN no medible: %s', name, error)
         vetting = vet(combined, config.min_snr, config.min_transits)
         ident = ({'kepid': int(kic)} if mission == 'kepler' else
                  {'mission': mission, 'target': name, 'target_id': int(kic),
-                  'model_calibrated': False})
+                  'model_calibrated': rf_calibrated, 'cnn_calibrated': False})
         row = {**ident, 'detection_order': iteration + 1, 'epoch_bkjd': selected.epoch,
                **combined, 'rf_probability': rf, 'rf_available': artifact is not None,
                'cnn_probability': cnn_probability, 'cnn_available': cnn_predictor is not None,
@@ -292,6 +415,9 @@ def scan(root, kic, config, force=False, no_model=False, semaphore=None, mission
         found.append(selected)
         logger.info('%s: candidato P=%.6fd SNR=%.2f RF=%s CNN=%s',
                     name, selected.period, features['depth_snr'], rf, cnn_probability)
+    if cnn_pending:
+        from .cnn import save_pending_inputs
+        save_pending_inputs(output / 'cnn_inputs.npz', cnn_pending)
     plotting.periodogram(first_result, output / 'bls_periodogram.png')
     families = build_families(rows, found, curve.time) if rows else []
     raw = pd.DataFrame(rows)
@@ -309,10 +435,16 @@ def scan(root, kic, config, force=False, no_model=False, semaphore=None, mission
         result['candidate_family_count'] = len(families)
         result['duplicates_removed'] = sum(row['family_relation'] == 'alias' for row in rows)
         result['harmonic_detections'] = sum(row['family_relation'] == 'harmonic' for row in rows)
+    add_null_fap(result, raw, curve, cnn_pending)
+    atomic_csv(raw, output / 'detections.csv')
+    if prune_images(output, result, raw, cnn_pending):
+        atomic_csv(raw, output / 'detections.csv')
     atomic_csv(result, output / 'candidates.csv')
     extra = {} if mission == 'kepler' else {
-        'mission': mission, 'target': name, 'model_calibrated': False,
-        'model_warning': 'RF/CNN entrenados con Kepler DR25: usar sus probabilidades sólo como orientación'}
+        'mission': mission, 'target': name, 'model_calibrated': rf_calibrated,
+        'model_warning': ('RF propio entrenado con disposiciones TFOPWG; la CNN es de Kepler y no cuenta para el triage'
+                          if rf_calibrated else
+                          'RF/CNN entrenados con Kepler DR25: usar sus probabilidades sólo como orientación')}
     atomic_json({'status': 'complete', 'signature': sig, 'kic': int(kic), **extra, 'config': config.to_dict(),
                  'source': curve.metadata, 'feature_version': FEATURE_VERSION,
                  'raw_detections': len(rows), 'candidate_families': len(families),
@@ -355,7 +487,7 @@ def scan_list(root, input_path, config, limit=None, workers=1, force=False, no_m
         raise ValueError(f'CSV de entrada debe incluir una columna: {", ".join(info.id_columns)}')
     kics = list(dict.fromkeys(frame[column].dropna().astype(int)))[:limit]
     if not no_model:
-        load_model(root)  # Error global de configuración, antes de lanzar estrellas.
+        load_model(root, mission)  # Error global de configuración, antes de lanzar estrellas.
     suffix = '' if mission == 'kepler' else f'_{mission}'
     checkpoint = root / f'results/batch_progress{suffix}.json'
     progress = json.loads(checkpoint.read_text(encoding='utf-8')) if checkpoint.exists() else {}

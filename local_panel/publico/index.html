@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Umbra · Busca planetas con tu ordenador</title>
+  <meta name="description" content="Umbra es una red de computación voluntaria que busca planetas en los datos públicos de los telescopios Kepler y TESS de la NASA. Únete con tu PC.">
+  <link rel="stylesheet" href="publico/umbra.css">
+  <link rel="icon" href="publico/favicon.svg" type="image/svg+xml">
+  <script src="publico/sky.js" defer></script>
+  <script src="publico/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./" aria-label="Umbra"><svg viewBox="0 0 34 22" aria-hidden="true"><path d="M1 7h11c2 0 2.5 9 5 9s3-9 5-9h11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="16" r="2.4" fill="#ffc86b"/></svg>UMBRA</a>
+  <nav class="links">
+    <a href="#como" data-i18n="nav_how">Cómo funciona</a>
+    <a href="#resultados" data-i18n="nav_results">Resultados</a>
+    <a href="#validacion" data-i18n="nav_validation">Validación</a>
+    <a href="#metodologia" data-i18n="nav_method">Metodología</a>
+    <a href="#ruta" data-i18n="nav_roadmap">Hoja de ruta</a>
+    <a href="#unete" data-i18n="nav_join">Únete</a>
+    <a href="#preguntas" data-i18n="nav_faq">Preguntas</a>
+    <a href="#roman" class="tab-roman" id="tab-roman" data-i18n="nav_roman">Roman</a>
+  </nav>
+  <button type="button" class="lang" id="lang" aria-label="Change language / Cambiar idioma">EN</button>
+</header>
+
+<main>
+  <section id="roman-view" class="roman" hidden aria-labelledby="roman-title">
+    <p class="eyebrow" data-i18n="roman_eyebrow">Nueva misión · telescopio espacial Nancy Grace Roman (NASA)</p>
+    <figure class="roman-art">
+      <img src="publico/roman.png" width="720" height="960" alt="El telescopio espacial Nancy Grace Roman en una sala limpia, entre las dos mitades abiertas de la cofia del cohete, con dos técnicos delante">
+      <figcaption data-i18n="roman_caption">El observatorio Roman en el Kennedy Space Center antes de cerrarse en la cofia del Falcon Heavy (21 de agosto de 2026). Foto: NASA/Sydney Rohde.</figcaption>
+    </figure>
+    <h2 id="roman-title" class="roman-soon" data-i18n="roman_soon">Próximamente</h2>
+    <p class="lede roman-lede" data-i18n="roman_lede">Roman despegó el 30 de agosto de 2026 y observará el centro de la Vía Láctea en infrarrojo con un campo de visión cien veces mayor que el del Hubble. Se espera que encuentre decenas de miles de planetas en tránsito. Umbra estará lista para analizarlos cuando se publiquen los primeros datos.</p>
+    <p class="muted" data-i18n="roman_count">Cuenta atrás para los primeros datos · 1 de febrero de 2027</p>
+    <div class="countdown" id="countdown" aria-live="off">
+      <div><strong id="cd-days">—</strong><span data-i18n="cd_days">días</span></div>
+      <div><strong id="cd-hours">—</strong><span data-i18n="cd_hours">horas</span></div>
+      <div><strong id="cd-minutes">—</strong><span data-i18n="cd_minutes">minutos</span></div>
+      <div><strong id="cd-seconds">—</strong><span data-i18n="cd_seconds">segundos</span></div>
+    </div>
+    <p class="roman-back"><a class="button ghost" href="#" data-i18n="roman_back">Volver a Kepler</a> <a class="button" href="#unete" data-i18n="roman_join">Únete y estarás listo</a></p>
+  </section>
+
+  <section class="hero">
+    <div>
+      <p class="eyebrow" data-i18n="eyebrow">Computación voluntaria para la investigación planetaria</p>
+      <h1 data-i18n="title">Busca planetas con tu ordenador</h1>
+      <p class="lede" data-i18n="lede">Cuando un planeta pasa por delante de su estrella, la luz baja muy poco: a veces menos de una diezmilésima. Umbra rastrea esa huella en los datos públicos de los telescopios espaciales Kepler y TESS de la NASA. Cada ordenador que se une analiza estrellas mientras no lo usas.</p>
+      <div class="cta">
+        <a class="button" href="#unete" data-i18n="cta_join">Únete a la red</a>
+        <a class="button ghost" href="#como" data-i18n="cta_how">Cómo funciona</a>
+      </div>
+    </div>
+    <figure class="art">
+      <canvas id="transit" aria-hidden="true"></canvas>
+      <figcaption data-i18n="art">Un tránsito: la curva de luz cae mientras el planeta tapa parte de la estrella.</figcaption>
+    </figure>
+  </section>
+
+  <section class="readout" aria-live="polite" aria-label="Umbra ahora">
+    <div><strong id="s-stars">—</strong><span data-i18n="k_stars">estrellas analizadas</span></div>
+    <div><strong id="s-volunteers">—</strong><span data-i18n="k_volunteers">voluntarios</span></div>
+    <div><strong id="s-online">—</strong><span data-i18n="k_online">equipos conectados ahora</span><small class="muted" id="s-online-split"></small></div>
+    <div><strong id="s-running">—</strong><span data-i18n="k_running">estrellas analizándose ahora</span></div>
+  </section>
+  <p class="muted small" id="s-batch"></p>
+
+  <section id="como" class="block">
+    <h2 data-i18n="how_title">Cómo funciona</h2>
+    <ol class="steps">
+      <li><h3 data-i18n="how1_t">Datos abiertos</h3>
+        <p data-i18n="how1">Kepler observó unas 200 000 estrellas durante cuatro años, TESS sigue barriendo el cielo y pronto se sumará el telescopio espacial Nancy Grace Roman. Sus curvas de luz son públicas en el archivo MAST de la NASA, pero analizarlas todas a fondo requiere mucho cálculo.</p></li>
+      <li><h3 data-i18n="how2_t">Tu ordenador analiza</h3>
+        <p data-i18n="how2">El programa pide una estrella, descarga su curva, la limpia y busca caídas periódicas. Después mide cada señal y la puntúa con modelos de aprendizaje automático entrenados con planetas conocidos. Cada proceso analiza una estrella.</p></li>
+      <li><h3 data-i18n="how3_t">La red comprueba</h3>
+        <p data-i18n="how3">El coordinador reúne los resultados. Toda señal prometedora, y una de cada diez al azar, se repite en otro ordenador para confirmar que el resultado es fiable. Las mejores candidatas pasan a revisión con pruebas estadísticas.</p></li>
+    </ol>
+    <p class="note" data-i18n="honest">Una señal no es un planeta. La mayoría acaban siendo ruido de la propia estrella o efectos del instrumento, y por eso cada candidata se pone a prueba antes de tomarla en serio. Cada estrella descartada con rigor también es un resultado útil.</p>
+  </section>
+
+  <section id="resultados" class="block" hidden>
+    <h2 data-i18n="results_title">Resultados</h2>
+    <p class="lede small-lede" data-i18n="results_lede">Cada señal que encuentra la red acaba en una de estas categorías. Las que llegan a «revisar» las examinamos a mano con pruebas adicionales, y aquí publicamos el veredicto.</p>
+    <h3 class="sub-title" data-i18n="auto_title">Clasificación automática</h3>
+    <div class="classes">
+      <div class="cls"><strong id="r-prioritario">0</strong><span data-i18n="c_priority">prioritarias</span><small data-i18n="c_priority_d">pasan todos los filtros: seguimiento a fondo</small></div>
+      <div class="cls"><strong id="r-revisar">0</strong><span data-i18n="c_review">en revisión</span><small data-i18n="c_review_d">señales moderadas que miramos a mano</small></div>
+      <div class="cls"><strong id="r-debil">0</strong><span data-i18n="c_weak">débiles</span><small data-i18n="c_weak_d">no destacan lo bastante del ruido</small></div>
+      <div class="cls"><strong id="r-descartable">0</strong><span data-i18n="c_discard">descartadas automáticamente</span><small data-i18n="c_discard_d">ruido, efectos del instrumento o falsas alarmas</small></div>
+    </div>
+    <p class="muted small" id="r-summary"></p>
+    <p class="muted small" data-i18n="auto_note">Estas categorías las asigna el programa automáticamente. No son un veredicto científico: solo las señales de la lista de abajo han pasado una revisión manual.</p>
+    <h3 class="reviewed-title" data-i18n="reviewed_title">Revisión científica manual</h3>
+    <p class="muted small" data-i18n="reviewed_lede">Señales que llegaron a «revisar» y que examinamos una a una con pruebas adicionales. Son las únicas con un veredicto científico manual.</p>
+    <ul class="reviewed" id="reviewed"></ul>
+    <p class="muted small" data-i18n="reviewed_note">Las notas técnicas de cada revisión están en castellano.</p>
+  </section>
+
+  <section id="validacion" class="block">
+    <p class="eyebrow" data-i18n="v_eyebrow">Umbra v1.0 · campaña de validación · diciembre de 2026</p>
+    <h2 data-i18n="v_title">Validación científica</h2>
+    <p class="lede small-lede" data-i18n="v_lede">Para medir cuántos planetas reales detecta Umbra y cuántas señales falsas deja pasar, analizamos 987 estrellas de Kepler cuya respuesta ya se conoce: planetas confirmados, falsos positivos catalogados y estrellas sin tránsitos. Ninguna se usó para entrenar los modelos de clasificación.</p>
+    <div class="classes">
+      <div class="cls"><strong>65,7 %</strong><span data-i18n="v_k1">planetas confirmados recuperados</span><small data-i18n="v_k1d">497 de 757 · intervalo del 95 %: 62–69 %</small></div>
+      <div class="cls"><strong>89,8 %</strong><span data-i18n="v_k2">falsos positivos conocidos rechazados</span><small data-i18n="v_k2d">184 de 205 · intervalo del 95 %: 85–93 %</small></div>
+      <div class="cls"><strong>0 / 200</strong><span data-i18n="v_k3">estrellas de control con falsa alarma</span><small data-i18n="v_k3d">381 señales, ninguna llegó a candidata · menos de 15 por cada 1.000 estrellas (95 %)</small></div>
+      <div class="cls"><strong>0</strong><span data-i18n="v_k4">fallos de procesamiento</span><small data-i18n="v_k4d">987 de 987 estrellas analizadas por la red</small></div>
+    </div>
+
+    <div class="val-grid">
+      <div class="val-card">
+        <h3 class="sub-title" data-i18n="v_f_title">Dónde se pierden los planetas</h3>
+        <ul class="bars">
+          <li><span data-i18n="v_f1">Detectado en la búsqueda (BLS)</span><span class="bar"><i data-v="82.0"></i></span><b>82,0 %</b></li>
+          <li><span data-i18n="v_f2">Supera las pruebas automáticas</span><span class="bar"><i data-v="69.0"></i></span><b>69,0 %</b></li>
+          <li><span data-i18n="v_f3">La IA lo ve planetario</span><span class="bar"><i data-v="66.1"></i></span><b>66,1 %</b></li>
+          <li><span data-i18n="v_f4">Llega a candidato</span><span class="bar"><i data-v="65.7"></i></span><b>65,7 %</b></li>
+        </ul>
+        <p class="muted small" data-i18n="v_f_note">Falsos positivos conocidos en las mismas etapas: 83 %, 25 %, 11 % y 10 %. Las pruebas automáticas y la IA son las que separan unos de otros.</p>
+      </div>
+      <div class="val-card">
+        <h3 class="sub-title" data-i18n="v_p_title">Por periodo orbital</h3>
+        <ul class="bars">
+          <li><span data-i18n="v_p1">Menos de 1 día</span><span class="bar"><i data-v="0"></i></span><b>0 % <small>0/12 · 0–24</small></b></li>
+          <li><span data-i18n="v_p2">1–3 días</span><span class="bar"><i data-v="64"></i></span><b>64 % <small>30/47 · 50–76</small></b></li>
+          <li><span data-i18n="v_p3">3–10 días</span><span class="bar"><i data-v="62"></i></span><b>62 % <small>114/184 · 55–69</small></b></li>
+          <li><span data-i18n="v_p4">10–30 días</span><span class="bar"><i data-v="68"></i></span><b>68 % <small>145/214 · 61–74</small></b></li>
+          <li><span data-i18n="v_p5">30–100 días</span><span class="bar"><i data-v="76"></i></span><b>76 % <small>155/204 · 70–81</small></b></li>
+          <li><span data-i18n="v_p6">100–300 días</span><span class="bar"><i data-v="57"></i></span><b>57 % <small>53/93 · 47–67</small></b></li>
+        </ul>
+      </div>
+      <div class="val-card">
+        <h3 class="sub-title" data-i18n="v_r_title">Por tamaño del planeta</h3>
+        <ul class="bars">
+          <li><span data-i18n="v_r1">Menos de 1,25 Tierras</span><span class="bar"><i data-v="45"></i></span><b>45 % <small>36/80 · 35–56</small></b></li>
+          <li><span data-i18n="v_r2">1,25–2 Tierras</span><span class="bar"><i data-v="61"></i></span><b>61 % <small>112/184 · 54–68</small></b></li>
+          <li><span data-i18n="v_r3">2–4 Tierras</span><span class="bar"><i data-v="74"></i></span><b>74 % <small>278/376 · 69–78</small></b></li>
+          <li><span data-i18n="v_r4">4–6 Tierras</span><span class="bar"><i data-v="64"></i></span><b>64 % <small>34/53 · 51–76</small></b></li>
+          <li><span data-i18n="v_r5">6–15 Tierras</span><span class="bar"><i data-v="58"></i></span><b>58 % <small>36/62 · 46–70</small></b></li>
+        </ul>
+      </div>
+      <div class="val-card">
+        <h3 class="sub-title" data-i18n="v_s_title">Por tipo de estrella</h3>
+        <ul class="bars">
+          <li><span data-i18n="v_s1">Enanas rojas (M)</span><span class="bar"><i data-v="47"></i></span><b>47 % <small>16/34 · 31–63</small></b></li>
+          <li><span data-i18n="v_s2">Enanas naranjas (K)</span><span class="bar"><i data-v="64"></i></span><b>64 % <small>113/176 · 57–71</small></b></li>
+          <li><span data-i18n="v_s3">Como el Sol (G)</span><span class="bar"><i data-v="70"></i></span><b>70 % <small>263/377 · 65–74</small></b></li>
+          <li><span data-i18n="v_s4">Más calientes (F)</span><span class="bar"><i data-v="61"></i></span><b>61 % <small>82/135 · 52–69</small></b></li>
+          <li><span data-i18n="v_s5">Subgigantes y gigantes</span><span class="bar"><i data-v="66"></i></span><b>66 % <small>23/35 · 49–79</small></b></li>
+        </ul>
+      </div>
+    </div>
+    <p class="muted small" data-i18n="v_ci">Junto a cada porcentaje: planetas recuperados sobre evaluados e intervalo de confianza del 95 % (Wilson).</p>
+
+    <h3 class="sub-title" data-i18n="v_next_title">Qué vamos a mejorar (Umbra v2)</h3>
+    <ul class="limits">
+      <li data-i18n="v_n1">Periodos de menos de un día: la búsqueda los encuentra (8 de 12), pero una prueba diseñada para periodos más largos los descarta. Prepararemos una búsqueda específica.</li>
+      <li data-i18n="v_n2">Dos pruebas automáticas (cobertura de tránsitos y tránsitos negativos) descartan planetas reales con más frecuencia de la necesaria. Las ajustaremos y mediremos el efecto sobre las falsas alarmas.</li>
+      <li data-i18n="v_n3">Sistemas con varios planetas y enanas rojas: la búsqueda se deja más planetas que en el resto.</li>
+      <li data-i18n="v_n4">Cada mejora se evaluará por separado frente a esta referencia y, después, sobre un conjunto de estrellas nuevo.</li>
+    </ul>
+    <p class="muted small" data-i18n="v_note">Estos resultados no son descubrimientos: son planetas y falsas señales ya conocidos, usados para medir el sistema. El porcentaje de aciertos depende de la mezcla de la muestra y no es la probabilidad de que un candidato nuevo sea un planeta. Los resultados están congelados como referencia de Umbra v1.0 junto con una huella del código usado; los datos completos están disponibles para investigadores que los pidan.</p>
+  </section>
+
+  <section id="metodologia" class="block">
+    <h2 data-i18n="m_title">Metodología</h2>
+    <p class="lede small-lede" data-i18n="m_lede">El análisis es reproducible: la misma estrella, con el mismo código y los mismos modelos, da el mismo resultado en cualquier ordenador de la red, dentro de las tolerancias numéricas indicadas en el paso 6. Estos son los pasos y sus parámetros.</p>
+    <ol class="method">
+      <li><h3><span class="num">1.</span> <span data-i18n="m1_t">Datos</span></h3><p data-i18n="m1">Curvas de luz PDCSAP de cadencia larga (30 min) de Kepler, trimestres Q0–Q17, descargadas del archivo MAST de la NASA. Se descartan los puntos marcados como defectuosos por la misión.</p></li>
+      <li><h3><span class="num">2.</span> <span data-i18n="m2_t">Limpieza</span></h3><p data-i18n="m2">Se elimina la variabilidad lenta de la estrella con un filtro biweight de 3 días, protegiendo los posibles tránsitos, y se recortan valores atípicos a 7σ.</p></li>
+      <li><h3><span class="num">3.</span> <span data-i18n="m3_t">Búsqueda</span></h3><p data-i18n="m3">Box Least Squares (BLS) en periodos de 0,5 a 300 días. La malla de duraciones empieza en 1,2–10,8 horas y se amplía sola si la mejor señal toca el borde, hasta el máximo físico para ese periodo (2,5 veces la duración de un tránsito central en una estrella como el Sol) y nunca por encima de 24 horas. Se buscan hasta 5 señales por estrella, con SNR ≥ 7,1 y al menos 2 tránsitos.</p></li>
+      <li><h3><span class="num">4.</span> <span data-i18n="m4_t">Pruebas automáticas</span></h3><p data-i18n="m4">Tránsitos pares contra impares, eclipse secundario, consistencia de profundidades, comparación con el ruido de la curva invertida y, en periodos largos, una probabilidad de falsa alarma calculada barajando los datos de la propia estrella.</p></li>
+      <li><h3><span class="num">5.</span> <span data-i18n="m5_t">Clasificación</span></h3><p data-i18n="m5">Un bosque aleatorio entrenado con el catálogo de candidatos de Kepler (KOI DR25) y una red neuronal de forma de tránsito puntúan cada señal. Un triaje deliberadamente conservador decide si es prioritaria, para revisar, débil o descartable.</p></li>
+      <li><h3><span class="num">6.</span> <span data-i18n="m6_t">Validación cruzada</span></h3><p data-i18n="m6">Toda señal prometedora, y un 10 % de los resultados al azar, se repite en otro ordenador. Dos resultados coinciden si el periodo difiere menos de un 0,2 %, la profundidad menos de un 10 % (o 5 ppm) y el SNR menos de un 10 %: es el margen de redondeo entre procesadores y sistemas distintos. Si no coinciden, decide un equipo del coordinador.</p></li>
+      <li><h3><span class="num">7.</span> <span data-i18n="m7_t">Revisión manual</span></h3><p data-i18n="m7">Las señales que llegan a «revisar» se estudian a mano: probabilidad de falsa alarma con 100 realizaciones, tránsitos uno a uno, desplazamiento del centroide y forma del tránsito.</p></li>
+    </ol>
+    <h3 class="sub-title limits-title" data-i18n="l_title">Limitaciones conocidas</h3>
+    <ul class="limits">
+      <li data-i18n="l1">Tránsitos de más de unas 24 horas: el filtro de 3 días que elimina la variabilidad de la estrella también los atenuaría. Afecta sobre todo a planetas de periodo muy largo alrededor de estrellas grandes.</li>
+      <li data-i18n="l2">Periodos de más de 300 días o con menos de 2 tránsitos en los datos quedan fuera de esta campaña.</li>
+      <li data-i18n="l3">La sensibilidad medida en la campaña de validación (65,7 %) vale para Kepler y para planetas con al menos 2 tránsitos; para otras misiones habrá que medirla de nuevo.</li>
+    </ul>
+  </section>
+
+  <section id="ruta" class="block">
+    <h2 data-i18n="r_title">Hoja de ruta</h2>
+    <ol class="roadmap">
+      <li class="now"><span class="phase" data-i18n="r1_p">Fase 1 · ahora</span><h3 data-i18n="r1_t">Demostración tecnológica</h3>
+        <p data-i18n="r1">Llegar a 10.000 estrellas analizadas, estabilizar la red, demostrar que los resultados son reproducibles y medir la sensibilidad con una campaña de control de planetas conocidos.</p>
+        <div class="progress" aria-hidden="true"><span id="phase1-bar"></span></div><p class="muted small" id="phase1-text"></p></li>
+      <li><span class="phase" data-i18n="r2_p">Fase 2</span><h3 data-i18n="r2_t">Comunidad científica</h3>
+        <p data-i18n="r2">Objetivo: 100 voluntarios. Publicar metodología, código, estadísticas y resultados abiertos.</p></li>
+      <li><span class="phase" data-i18n="r3_p">Fase 3</span><h3 data-i18n="r3_t">Validación científica</h3>
+        <p data-i18n="r3">Objetivo: 100.000 estrellas. Colaboración universitaria, pruebas de inyección y recuperación de tránsitos sintéticos y primera publicación científica.</p></li>
+      <li><span class="phase" data-i18n="r4_p">Fase 4</span><h3 data-i18n="r4_t">Consolidación internacional</h3>
+        <p data-i18n="r4">Objetivo: 1.000 voluntarios. Financiación institucional, patrocinadores y nuevas campañas: TESS y el telescopio Nancy Grace Roman.</p></li>
+    </ol>
+  </section>
+
+  <section id="transparencia" class="block">
+    <h2 data-i18n="t_title">Transparencia</h2>
+    <p class="lede small-lede" data-i18n="t_lede">Lo que ya está en marcha y lo que viene, sin adornos.</p>
+    <ul class="trust">
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t1">Actualizaciones firmadas criptográficamente</b><small data-i18n="t1d">El programa rechaza cualquier código o modelo sin la firma del coordinador.</small></li>
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t2">Validación cruzada de resultados</b><small data-i18n="t2d">Las señales prometedoras y un 10 % al azar se repiten en otro ordenador.</small></li>
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t3">Resultados y revisiones públicos</b><small data-i18n="t3d">Clasificación automática y veredictos de la revisión manual, en esta página.</small></li>
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t4">Metodología publicada</b><small data-i18n="t4d">Pasos y parámetros del análisis, arriba.</small></li>
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t5">Política de privacidad</b><small data-i18n="t5d">Qué datos guardamos y para qué, abajo.</small></li>
+      <li class="done"><span data-i18n="st_done">Hecho</span><b data-i18n="t11">Recuperación de exoplanetas conocidos</b><small data-i18n="t11d">Campaña de validación con 987 estrellas: planetas confirmados, falsos positivos conocidos y estrellas sin tránsitos. Resultados arriba.</small></li>
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t6">Código fuente del programa en GitHub</b><small data-i18n="t6d">Para que cualquiera pueda revisar qué ejecuta en su ordenador.</small></li>
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t7">Ejecutable firmado para Windows</b><small data-i18n="t7d">Sin el aviso de «editor desconocido» al instalarlo.</small></li>
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t8">Horas de CPU donadas y estadísticas históricas</b></li>
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t9">Curvas de luz interactivas en la web</b></li>
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t10">Descarga pública del catálogo de resultados</b></li>
+      
+      <li><span data-i18n="st_next">Previsto</span><b data-i18n="t12">Certificados para voluntarios y donaciones</b></li>
+    </ul>
+  </section>
+
+  <section id="colaborar" class="block collab">
+    <div>
+      <h2 data-i18n="c_title">Para científicos y colaboradores</h2>
+      <p data-i18n="c_lede">Buscamos grupos de investigación, universidades y astrónomos que quieran participar en la validación de candidatas, proponer nuevas campañas o usar la capacidad de cálculo de la red.</p>
+      <ul class="collab-list">
+        <li data-i18n="c1">Acceso a los resultados completos y a los datos intermedios de cada estrella.</li>
+        <li data-i18n="c2">Revisión conjunta de señales y coautoría en las publicaciones que surjan.</li>
+        <li data-i18n="c3">Campañas a medida sobre listas de estrellas o nuevos datos (TESS, Roman).</li>
+      </ul>
+      <p><a class="button" href="https://x.com/UmbraPlanets" target="_blank" rel="noopener" data-i18n="c_cta">Escríbenos en X: @UmbraPlanets</a></p>
+    </div>
+  </section>
+
+  <section id="privacidad" class="block privacy">
+    <h2 data-i18n="p_title">Privacidad</h2>
+    <div class="privacy-grid">
+      <div><h3 data-i18n="p1_t">Qué guardamos</h3><p data-i18n="p1">Tu alias (público), la dirección IP desde la que te diste de alta (solo para limitar abusos), una huella criptográfica (SHA-256) de tu token, nunca el token en sí, las estrellas que ha analizado tu equipo y sus resultados. El programa también envía el nombre de tu ordenador al coordinador; no se muestra en ningún sitio público.</p></div>
+      <div><h3 data-i18n="p2_t">Qué no hacemos</h3><p data-i18n="p2">No pedimos correo, nombre real ni datos de pago. El programa solo trabaja dentro de su carpeta y solo descarga datos astronómicos públicos. No vendemos ni cedemos datos a terceros.</p></div>
+      <div><h3 data-i18n="p3_t">Tus derechos</h3><p data-i18n="p3">Puedes dejar de participar cuando quieras desinstalando el programa. Para borrar tu cuenta (alias, IP de alta e historial) pega aquí tu token: así sabemos que la cuenta es tuya. Los resultados científicos que calculó tu equipo se conservan, ya sin tu alias.</p>
+        <form id="delete-form" class="delete-form">
+          <input id="delete-token" autocomplete="off" spellcheck="false" placeholder="v-…" aria-label="Token">
+          <label class="check small"><input type="checkbox" id="delete-sure"> <span data-i18n="del_sure">Entiendo que no se puede deshacer</span></label>
+          <button type="submit" class="ghost" data-i18n="del_go">Borrar mi cuenta</button>
+          <p class="small" id="delete-msg" role="status"></p>
+        </form></div>
+    </div>
+  </section>
+
+  <section id="unete" class="block join">
+    <div>
+      <h2 data-i18n="join_title">Únete a la red</h2>
+      <p data-i18n="join_lede">Solo necesitas un PC con Windows 10 u 11 de 64 bits, conexión a internet y unos 2 GB libres. Elige un alias: es lo que se verá en la clasificación.</p>
+      <form id="signup" class="signup" novalidate>
+        <label for="alias" data-i18n="alias">Alias público</label>
+        <div class="field">
+          <input id="alias" name="alias" maxlength="32" autocomplete="nickname" required>
+          <button type="submit" id="signup-button" data-i18n="signup">Darme de alta</button>
+        </div>
+        <p class="muted small" data-i18n="alias_hint">De 3 a 32 caracteres: letras, números, espacios, puntos o guiones. No uses tu nombre real si no quieres.</p>
+        <p class="error" id="signup-error" role="alert" hidden></p>
+      </form>
+      <div class="welcome" id="welcome" hidden>
+        <p><span data-i18n="welcome">Bienvenido/a,</span> <strong id="welcome-alias"></strong>. <span data-i18n="token_intro">Este es tu token personal: guárdalo, solo se muestra ahora.</span></p>
+        <div class="token"><code id="token"></code><button type="button" class="ghost" id="copy" data-i18n="copy">Copiar</button></div>
+      </div>
+    </div>
+    <ol class="install">
+      <li><span data-i18n="i1">Descarga el programa (unos 190 MB).</span>
+        <a class="button" id="download" href="descargar/Umbra.exe" data-i18n="download">Descargar Umbra.exe</a>
+        <span class="muted small" id="download-off" hidden data-i18n="download_off">La descarga estará disponible en breve.</span></li>
+      <li data-i18n="i2">Ábrelo. La primera vez Windows avisará de «editor desconocido»: pulsa «Más información» y «Ejecutar de todas formas».</li>
+      <li data-i18n="i3">Pega tu token y elige cuántas estrellas analizar a la vez. Cada una ocupa un núcleo del procesador.</li>
+      <li data-i18n="i4">Listo. Puedes cerrarlo cuando quieras; si lo pides, arranca solo al encender el PC.</li>
+    </ol>
+  </section>
+
+  <section class="block" id="ranking-section" hidden>
+    <h2 data-i18n="ranking">Quién está aportando más</h2>
+    <ol class="ranking" id="ranking"></ol>
+  </section>
+
+  <section id="preguntas" class="block faq">
+    <h2 data-i18n="faq_title">Preguntas frecuentes</h2>
+    <details><summary data-i18n="q1">¿Ralentizará mi ordenador?</summary>
+      <p data-i18n="a1">Funciona con prioridad baja y, por defecto, usa como mucho la mitad de lo que el PC deja libre. Si te pones a jugar o a trabajar, el límite baja en segundos. También vigila la memoria antes de empezar cada estrella.</p></details>
+    <details><summary data-i18n="q2">¿Es seguro?</summary>
+      <p data-i18n="a2">El programa solo trabaja dentro de su carpeta (%LOCALAPPDATA%\Umbra) y solo descarga datos astronómicos públicos. Se actualiza solo, pero únicamente con versiones firmadas por el coordinador de Umbra. Una actualización sin esa firma se rechaza, aunque alguien tomara el control del servidor.</p></details>
+    <details><summary data-i18n="q3">¿Qué datos guardáis de mí?</summary>
+      <p data-i18n="a3">Tu alias, que es público; la dirección IP desde la que te diste de alta, solo para evitar abusos; y cuántas estrellas has analizado. El nombre de tu ordenador no aparece en ningún sitio público. No hace falta correo ni cuenta.</p></details>
+    <details><summary data-i18n="q4">¿Por qué se repiten algunas estrellas?</summary>
+      <p data-i18n="a4">Para que nadie pueda colar resultados falsos, ni por error ni a propósito. Si dos ordenadores no coinciden, decide uno de los equipos del coordinador, y quien falla repetidamente queda fuera de la red.</p></details>
+    <details><summary data-i18n="q5">¿Cómo lo paro o lo desinstalo?</summary>
+      <p data-i18n="a5">Cierra la ventana para pararlo; la estrella en curso vuelve a la cola. Para desinstalarlo, ejecuta «Umbra.exe --reconfigurar», responde «no» al arranque automático y borra el programa y la carpeta %LOCALAPPDATA%\Umbra.</p></details>
+    <details><summary data-i18n="q6">¿Y si uso Linux o macOS?</summary>
+      <p data-i18n="a6">Por ahora el programa listo para usar es solo para Windows.</p></details>
+    <details><summary data-i18n="q7">He perdido mi token</summary>
+      <p data-i18n="a7">Date de alta otra vez con otro alias y usa «Umbra.exe --reconfigurar» para cambiarlo.</p></details>
+  </section>
+</main>
+
+<footer>
+  <p><span data-i18n="credits">Datos: misiones Kepler y TESS de la NASA, a través del archivo MAST (STScI).</span></p>
+  <p><a href="https://x.com/UmbraPlanets" rel="noopener" data-i18n="follow">Síguenos en X: @UmbraPlanets</a> · <a href="panel/" class="muted" data-i18n="coordinator">Acceso del coordinador</a></p>
+</footer>
+</body>
+</html>

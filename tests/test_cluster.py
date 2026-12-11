@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 
 import ayudante
@@ -57,12 +58,28 @@ class ClusterBase(unittest.TestCase):
         self.config.stop()
         self.cluster.stop()
         self.env.stop()
+        if self.manager.log_stream:  # Windows no borra un worker.log abierto
+            self.manager.log_stream.close()
         close_logging()
         self.tmp.cleanup()
 
     def helper(self, name='PC-salon', helper='aaaaaaaa11111111', **kw):
         return ayudante.run_worker(self.url, self.cluster.token, helper, name, self.helper_root,
                                    idle_exit=True, **kw)
+
+
+class ProxiedNamesTest(unittest.TestCase):
+    def test_proxied_cluster_names_helpers_by_their_own_name(self):
+        from local_panel.cluster import Cluster as _Cluster
+        cluster = _Cluster.__new__(_Cluster)
+        cluster.helpers, cluster.proxied, cluster.owners = {}, True, {}
+        entry = cluster._touch('aaaaaaaa11111111', name='AWS 203.0.113.7 #1', address='127.0.0.1')
+        self.assertEqual(entry['name'], 'AWS 203.0.113.7 #1')
+        entry = cluster._touch('bbbbbbbb22222222', address='127.0.0.1')
+        self.assertEqual(entry['name'], 'bbbbbbbb')
+        cluster.proxied = False
+        entry = cluster._touch('cccccccc33333333', name='PC-salon', address='127.0.0.1')
+        self.assertTrue(entry['name'].endswith('(este PC)'))
 
 
 class ClusterTests(ClusterBase):
@@ -188,6 +205,48 @@ class ClusterTests(ClusterBase):
             self.assertEqual(len(second), 1)
             self.assertEqual(second[0]['kind'], 'cluster')
 
+    def test_automate_resumes_lot_paused_by_restart(self):
+        batches = self.root / 'data/discovery_batches'
+        batches.mkdir(parents=True)
+        for number, start in ((1, 1), (2, 11)):
+            rows = 'queue_rank,kepid\n' + ''.join(f'{r},{1000 + r}\n' for r in range(start, start + 10))
+            (batches / f'batch_{number:02d}.csv').write_text(rows, encoding='utf-8')
+        self.cluster.set_distribute_discovery(True)
+        with patch('kepler_detector.catalog.replenish_discovery_batches', side_effect=OSError('sin red')):
+            self.manager.start_discovery()
+            first = [s for s in self.manager.snapshot() if s.get('batch_index') == 1][0]
+            self.cluster.action(first['id'], 'pause')  # Como deja los lotes un reinicio del panel.
+            self.manager.stop_discovery()
+            # Antes: «Automatizar» esperaba para siempre al lote pausado y no repartía nada.
+            self.manager.start_discovery()
+            lots = [s for s in self.manager.snapshot() if s.get('batch_index')]
+            self.assertEqual([(s['batch_index'], s['status']) for s in lots], [(1, 'running')])
+            self.assertEqual(self.cluster.claim('aaaaaaaa11111111', 'A')['job'], first['id'])
+
+    def test_next_lot_skips_lots_already_done(self):
+        from local_panel.jobs import write as save
+        batches = self.root / 'data/discovery_batches'
+        batches.mkdir(parents=True)
+        for number, start in ((1, 1), (2, 11), (3, 21)):
+            rows = 'queue_rank,kepid\n' + ''.join(f'{r},{1000 + r}\n' for r in range(start, start + 10))
+            (batches / f'batch_{number:02d}.csv').write_text(rows, encoding='utf-8')
+        # El lote 2 ya se analizó (el reparto se adelantó mientras el 1 estaba pausado).
+        ids = list(range(1011, 1021))
+        save(self.root / 'results/local_panel/00000000000000aa/state.json', dict(
+            id='00000000000000aa', kind='cluster', mission='kepler', name='lote 2', ids=ids,
+            stars={str(k): 'complete' for k in ids}, status='completed', current=None, pid=None,
+            error=None, created=time.time(), batch_index=2))
+        self.cluster.set_distribute_discovery(True)
+        with patch('kepler_detector.catalog.replenish_discovery_batches', side_effect=OSError('sin red')):
+            self.manager.start_discovery()
+            first = [s for s in self.manager.snapshot() if s.get('batch_index') == 1][0]
+            good = lambda kic, sig: self.zip_of({'candidates.csv': 'kepid\n', 'metadata.json': json.dumps(
+                {'status': 'complete', 'kic': kic, 'signature': sig})})
+            while (task := self.cluster.claim('aaaaaaaa11111111', 'A')) and task['job'] == first['id']:
+                self.cluster.submit('aaaaaaaa11111111', task['job'], task['kic'], good(task['kic'], task['signature']))
+            lots = sorted(s['batch_index'] for s in self.manager.snapshot() if s.get('batch_index'))
+            self.assertEqual(lots, [1, 2, 3])  # Sin repetir el lote 2
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -244,6 +303,41 @@ class DistributedTrainingTests(ClusterBase):
         # El modelo nuevo se ofrece a los ayudantes y cambia la firma esperada.
         self.assertIn('models/kepler_rf.joblib', self.cluster.info()['assets'])
         self.assertFalse(self.cluster.no_model())
+
+    def test_distributed_tess_training_writes_tess_model(self):
+        from local_panel import training
+        from test_pipeline import synthetic as make
+        from kepler_detector.mast import cache_path
+        rows = []
+        for n in range(8):
+            rows.append({'tic': 1001 + n, 'toi': f'{100 + n}.01', 'disposition': 'CP' if n % 2 else 'KP', 'period': 3.2})
+            rows.append({'tic': 2001 + n, 'toi': f'{200 + n}.01', 'disposition': 'FP' if n % 2 else 'FA', 'period': 3.2})
+        pd.DataFrame(rows).to_csv(self.root / 'data/tess_toi.csv', index=False)
+        for n in range(8):
+            curve, _ = make(depth=0.003 + 0.0002 * n)
+            save_curve(curve, cache_path(self.helper_root, 1001 + n, mission='tess'))
+            curve, _ = make(depth=0.006, secondary=0.002 + 0.0001 * n)
+            save_curve(curve, cache_path(self.helper_root, 2001 + n, mission='tess'))
+        with self.manager.lock:
+            job = training.create_job(self.manager, 5, mission='tess')
+        state = read(self.root / f'results/local_panel/{job}/state.json')
+        self.assertEqual(state['mission'], 'tess')
+        # Un ayudante que no sabe medir otras misiones no recibe estrellas TESS de entrenamiento.
+        self.assertIsNone(self.cluster.claim('cccccccc33333333', 'viejo', caps=['build', 'missions']))
+        self.helper()
+        for _ in range(240):
+            state = read(self.root / f'results/local_panel/{job}/state.json')
+            if state['status'] in ('completed', 'error'):
+                break
+            time.sleep(0.5)
+        log = (self.root / f'results/local_panel/{job}/worker.log').read_text(encoding='utf-8')
+        self.assertEqual(state['status'], 'completed', log[-3000:])
+        data = pd.read_csv(self.root / 'data/tess_training_features.csv')
+        self.assertEqual(sorted(data.label.value_counts().to_dict().items()), [(0, 5), (1, 5)])
+        self.assertTrue(data.kepoi_name.str.startswith('TOI-').all())
+        self.assertTrue((self.root / 'models/tess_rf.joblib').exists())
+        self.assertFalse((self.root / 'models/kepler_rf.joblib').exists())
+        self.assertIn('models/tess_rf.joblib', self.cluster.info()['assets'])
 
     def test_result_with_old_models_goes_back_to_queue(self):
         job = self.manager.create('123', distributed=True)
@@ -305,6 +399,21 @@ class SelfUpdateTests(ClusterBase):
         self.assertEqual(ayudante.sync_code(self.client(), target), ['config.py'])
         self.assertFalse(list(target.rglob('*.nuevo')))
 
+    def test_exe_is_offered_with_hash_only_when_present(self):
+        import hashlib
+        client = self.client()
+        self.assertIsNone(client.request('/cluster/v1/info')['exe'])
+        with self.assertRaises(ayudante.Rejected):
+            client.request('/cluster/v1/exe')
+        from local_panel.cluster import EXE_FILE
+        exe = self.root / EXE_FILE
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        content = os.urandom(3 * 1024 * 1024 + 7)
+        exe.write_bytes(content)
+        offered = client.request('/cluster/v1/info')['exe']
+        self.assertEqual(offered, dict(sha256=hashlib.sha256(content).hexdigest(), size=len(content)))
+        self.assertEqual(client.request('/cluster/v1/exe'), content)
+
     def test_unexpected_paths_and_corrupt_files_are_refused(self):
         target = Path(self.tmp.name) / 'ayudante_codigo'
         self.cluster.code_manifest['../fuera.py'] = 'x'
@@ -365,3 +474,60 @@ class BatchOverlapTests(ClusterBase):
         self.cluster.release(f'{1:016x}', first, tasks[0]['kic'])
         again = self.cluster.claim('eeeeeeeeeeeeeeee', 'otro', '10.0.0.98')
         self.assertEqual((again['job'], again['kic']), (first, tasks[0]['kic']))
+
+
+class ClaimRetryTests(ClusterBase):
+    def test_claim_with_nothing_to_give_returns_none_without_recursion(self):
+        from local_panel.jobs import write as save
+        # Lote de descubrimiento en marcha sin estrellas pendientes y sin lote siguiente que lanzar.
+        state = dict(id='0123456789abcdef', kind='cluster', mission='kepler', name='lote', ids=[7],
+                     stars={'7': 'running'}, status='running', current=None, pid=None, error=None,
+                     created=time.time(), batch_index=1)
+        save(self.root / 'results/local_panel/0123456789abcdef/state.json', state)
+        calls = []
+        with patch.object(self.manager, '_advance_discovery', side_effect=lambda: calls.append(1)):
+            self.assertIsNone(self.cluster.claim('aaaaaaaa11111111', 'A', caps=['build', 'missions']))
+        self.assertEqual(len(calls), 1)
+
+
+class HelperWithoutTensorFlowTests(ClusterBase):
+    def test_coordinator_scores_cnn_for_helper_without_tensorflow(self):
+        from test_cnn_scorer import predictor
+        curve, _ = synthetic()
+        save_curve(curve, self.helper_root / 'cache/lightcurves/KIC_00000123.npz')
+        # Modelo CNN presente (se sincroniza al ayudante); el contenido no importa: nadie lo carga de verdad.
+        import joblib
+        from sklearn.dummy import DummyClassifier
+        from kepler_detector.schema import RF_FEATURE_COLUMNS, schema_metadata
+        features = pd.DataFrame(np.zeros((4, len(RF_FEATURE_COLUMNS))), columns=RF_FEATURE_COLUMNS)
+        rf = DummyClassifier(strategy='prior').fit(features, [0, 1, 0, 1])
+        joblib.dump({**schema_metadata(), 'model': rf, 'mission': 'kepler'}, self.root / 'models/kepler_rf.joblib')
+        (self.root / 'models/kepler_exominer_lite.keras').write_bytes(b'modelo')
+        (self.root / 'models/kepler_exominer_lite_metadata.json').write_text('{}', encoding='utf-8')
+        self.cluster._hashes.clear()
+        job = self.manager.create('123', distributed=True)
+        loads = []
+
+        def coordinator_or_helper(root):
+            # El ayudante (AMD) no tiene TensorFlow; el coordinador sí.
+            loads.append(Path(root))
+            if Path(root) == self.helper_root:
+                raise RuntimeError('ExoMiner-lite requiere TensorFlow opcional.')
+            return predictor()
+
+        with patch('kepler_detector.cnn.load_predictor', side_effect=coordinator_or_helper), \
+                patch('kepler_detector.scanner.download', side_effect=lambda root, kic, *a, **k:
+                      __import__('kepler_detector.mast', fromlist=['load_curve']).load_curve(
+                          root / f'cache/lightcurves/KIC_{kic:08d}.npz')):
+            self.assertEqual(self.helper(), 1)
+            folder = self.root / f'results/local_panel/{job}/workspace/results/KIC_123'
+            for _ in range(100):
+                if not (folder / 'cnn_inputs.npz').exists():
+                    break
+                time.sleep(0.1)
+        frame = pd.read_csv(folder / 'candidates.csv')
+        self.assertTrue(len(frame))
+        self.assertTrue(frame.cnn_probability.notna().all(), frame.cnn_probability.tolist())
+        self.assertAlmostEqual(float(frame.cnn_probability.iloc[0]), 0.73)
+        self.assertFalse((folder / 'cnn_inputs.npz').exists())
+        self.assertIn(self.helper_root, loads)

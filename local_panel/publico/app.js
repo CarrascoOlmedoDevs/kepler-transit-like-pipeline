@@ -92,7 +92,7 @@
     t3: 'Public results and reviews', t3d: 'Automatic classification and manual review verdicts, on this page.',
     t4: 'Published method', t4d: 'Steps and parameters of the analysis, above.',
     t5: 'Privacy policy', t5d: 'What data we keep and why, below.',
-    t6: 'Program source code on GitHub', t6d: 'So anyone can check what runs on their computer.',
+    t6: 'Program source code on GitHub', t6d: 'So anyone can check what runs on their computer, including the Umbra program. Source visible for review; proprietary license.',
     t7: 'Signed Windows executable', t7d: 'No “unknown publisher” warning when installing.',
     t8: 'Donated CPU hours and historical statistics', t9: 'Interactive light curves on the website',
     t10: 'Public download of the results catalogue',
